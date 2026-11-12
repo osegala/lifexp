@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Evrenthia Privacy Policy</title>
+  <meta name="description" content="How Evrenthia handles account, task, gameplay, subscription, advertising and notification information, and how to manage your privacy choices.">
+  <link rel="canonical" href="https://osegala.github.io/lifexp/privacy/">
   <style>
     :root { color-scheme: light; --text: #20252b; --muted: #515b65; --link: #175b8c; --border: #dce1e5; }
     * { box-sizing: border-box; }
@@ -17,6 +19,12 @@
     ul { padding-left: 1.5rem; }
     li + li { margin-top: 0.25rem; }
     .updated { color: var(--muted); }
+    nav { margin: 1.5rem 0; padding: 1rem; border: 1px solid var(--border); border-radius: 0.25rem; }
+    nav p { margin-top: 0; font-weight: 600; }
+    nav ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.25rem 1rem; list-style: none; padding: 0; margin-bottom: 0; }
+    nav li + li { margin-top: 0; }
+    nav a { display: inline-block; padding: 0.5rem 0; }
+    section { scroll-margin-top: 1rem; }
     a { color: var(--link); text-underline-offset: 0.2em; overflow-wrap: anywhere; }
     a:focus-visible { outline: 2px solid var(--link); outline-offset: 4px; }
     .external-link { display: inline-block; min-height: 2.75rem; padding: 0.5rem 0; }
@@ -31,12 +39,26 @@
     <article>
       <header>
         <h1>Evrenthia Privacy Policy</h1>
-        <p class="updated">Last updated: <time datetime="2026-10-09">October 9, 2026</time></p>
+        <p class="updated">Last updated: <time datetime="2026-11-12">November 12, 2026</time></p>
       </header>
 
       <p>Evrenthia ("we", "our", or "us") respects your privacy. This Privacy Policy explains what information Evrenthia collects, how it is used, and the choices available to you when you use the Evrenthia mobile application.</p>
 
-      <section>
+      <nav aria-label="Privacy policy sections">
+        <p>On this page</p>
+        <ul>
+          <li><a href="#information">Information we collect</a></li>
+          <li><a href="#advertising">Advertising and consent</a></li>
+          <li><a href="#purchases">Purchases and subscriptions</a></li>
+          <li><a href="#notifications">Notifications</a></li>
+          <li><a href="#sharing">Data sharing</a></li>
+          <li><a href="#deletion">Account deletion</a></li>
+          <li><a href="#choices">Your privacy choices</a></li>
+          <li><a href="#contact">Contact</a></li>
+        </ul>
+      </nav>
+
+      <section id="information">
         <h2>1. Information we collect</h2>
 
         <h3>Account Information</h3>
@@ -47,19 +69,19 @@
           <li>Display name</li>
           <li>Authentication information handled through our authentication provider</li>
         </ul>
-        <p>We do not store your account password directly. Authentication is handled through Amazon Cognito.</p>
+        <p>Amazon Cognito handles account authentication and password verification. Evrenthia's application-data backend does not store your password. If you contact us for support or privacy assistance, we also process the contact details and information you choose to provide so we can respond.</p>
 
         <h3>App and Progress Information</h3>
         <p>To provide the core Evrenthia experience, we may store information including:</p>
         <ul>
-          <li>Tasks and goals you create</li>
+          <li>Tasks and goals you create, including saved task titles and descriptions</li>
           <li>Task completion history</li>
           <li>Experience points, levels, coins, and streaks</li>
           <li>Achievements</li>
           <li>Cosmetic items you own or equip</li>
           <li>Avatar appearance settings</li>
           <li>World and building progression</li>
-          <li>Reminder and notification preferences</li>
+          <li>Reminder and notification preferences, including your selected time zone</li>
           <li>Onboarding status</li>
           <li>Subscription or entitlement status</li>
         </ul>
@@ -72,11 +94,15 @@
           <li>App version</li>
           <li>IP address</li>
           <li>Advertising identifiers or similar device identifiers where applicable</li>
-          <li>Diagnostic and request information necessary to operate the application</li>
+          <li>App-installation, vendor and push-notification identifiers where applicable</li>
+          <li>Approximate location derived from an IP address</li>
+          <li>App and advertising interactions, such as launches, ad impressions and video views</li>
+          <li>Crash reports, performance information, other technical diagnostics and request information</li>
         </ul>
+        <p>The information processed depends on the features you use, your device, app version and privacy choices. Some technical or diagnostic information may be associated with your account, an app installation, a device or a service request.</p>
       </section>
 
-      <section>
+      <section id="uses">
         <h2>2. How we use information</h2>
         <p>We use information to:</p>
         <ul>
@@ -93,33 +119,37 @@
         </ul>
       </section>
 
-      <section>
+      <section id="advertising">
         <h2>3. Advertising</h2>
-        <p>Evrenthia may display advertisements to users of the free version of the application.</p>
-        <p>We use Google AdMob to provide advertisements. Google and its advertising partners may collect or process information such as device identifiers, IP addresses, advertising identifiers, and information about interactions with advertisements.</p>
-        <p>Depending on your location and applicable law, you may be presented with privacy or consent choices before personalized advertising is used.</p>
-        <p>Rewarded advertisements are optional. If you choose to watch a rewarded advertisement, Evrenthia may verify completion of the advertisement before providing the associated in-app reward.</p>
+        <p>Evrenthia may display advertisements to eligible free users, depending on the app version and advertising configuration. Premium users do not receive advertisements.</p>
+        <p>We use Google AdMob and Google's User Messaging Platform (UMP) for advertising and privacy choices. Google and applicable advertising partners may collect or receive device and app-scoped identifiers, IP-derived approximate location, advertisements viewed, ad interactions, and crash, performance and other diagnostic information. This information may be used or shared to provide and measure advertisements, operate and improve services, perform analytics, and prevent fraud. Some information may be associated with a user or device. Nonpersonalized advertisements and test advertisements do not mean that no data is processed or shared.</p>
+        <p>Evrenthia's ad integration does not include saved task titles or descriptions, account passwords, email addresses or display names as ad-targeting fields.</p>
+        <p>Where required, UMP presents privacy messages and records your choices before ad requests are permitted. Refusing personalization may allow limited or nonpersonalized advertisements when permitted by your choices and applicable requirements. When UMP does not permit ad requests, Evrenthia does not request advertisements.</p>
+        <p>The iOS demo-ad testing version uses Google's official demo ad units, requests nonpersonalized advertisements and does not prompt for Apple's tracking authorization. On iOS, access to a usable advertising identifier (IDFA) depends on tracking authorization; an existing permission can remain in effect until you change it in device settings. The absence of an ATT prompt does not mean that no other identifiers or technical information are processed, or by itself establish whether tracking occurs.</p>
+        <p>Rewarded advertisements are optional. Where real rewarded advertisements are enabled, server-side verification processes ad-transaction information and server-generated verification data associated with your account before a reward can be credited. This helps confirm completion, bind a claim to the correct account and prevent duplicate or fraudulent rewards. A video-completion event on your device alone does not credit a real reward.</p>
+        <p>Demo rewarded videos in the controlled testing variant never grant real coins, experience points or other gameplay rewards.</p>
         <p>For more information about how Google uses information from apps that use its services, see:<br>
-          <a class="external-link" href="https://policies.google.com/technologies/partner-sites">https://policies.google.com/technologies/partner-sites</a>
+          <a class="external-link" href="https://policies.google.com/technologies/partner-sites">How Google uses information from apps that use its services</a>
         </p>
       </section>
 
-      <section>
+      <section id="purchases">
         <h2>4. Purchases and subscriptions</h2>
         <p>Evrenthia may offer optional paid subscriptions or purchases.</p>
         <p>Purchases are processed through platform providers such as Apple App Store or Google Play.</p>
-        <p>We may use RevenueCat to manage subscription status and purchase entitlements. RevenueCat may process information such as:</p>
+        <p>We use RevenueCat to manage subscription status and purchase entitlements. RevenueCat may process information such as:</p>
         <ul>
           <li>App user identifiers</li>
-          <li>Device or platform information</li>
+          <li>Device or platform information, including an identifier for vendor (IDFV) when available</li>
           <li>Purchase history</li>
           <li>Transaction information</li>
           <li>Apple receipts or Google purchase tokens</li>
         </ul>
+        <p>Your RevenueCat customer identifier is associated with your Evrenthia account. Purchase and entitlement information is used to provide subscription features, prevent fraud, and support subscription analytics.</p>
         <p>Evrenthia does not directly receive or store your full payment card information.</p>
       </section>
 
-      <section>
+      <section id="cloud-services">
         <h2>5. Cloud services</h2>
         <p>Evrenthia uses Amazon Web Services (AWS) to operate backend services.</p>
         <p>AWS services used by Evrenthia may include:</p>
@@ -129,43 +159,43 @@
           <li>AWS Lambda for backend processing</li>
           <li>Amazon API Gateway for application API requests</li>
         </ul>
-        <p>Data may be processed and stored using AWS infrastructure in the United States.</p>
+        <p>Account and application data are processed and stored using AWS infrastructure in the United States. Backend services also process request and operational information to provide the app, verify purchases and rewards, maintain security and diagnose failures.</p>
       </section>
 
-      <section>
+      <section id="notifications">
         <h2>6. Notifications</h2>
-        <p>If you enable notifications, Evrenthia may store device notification information required to send reminders and other app notifications.</p>
-        <p>You can disable notifications through your device settings or applicable settings within Evrenthia.</p>
+        <p>If you enable notifications, Evrenthia stores an app device identifier, an Expo push token, platform information and registration timestamps associated with your account. Expo (650 Industries) also processes an installation identifier and the native device push token to register delivery.</p>
+        <p>We use Expo's Push Notification Service and, on iOS, Apple Push Notification service (APNs). On Android, delivery uses Google's Firebase Cloud Messaging (FCM). Notification titles, reminder text that may include your task title, and limited routing information such as a task identifier pass through the delivery providers to reach your device. Reminder text may appear on your lock screen according to your device settings.</p>
+        <p>Expo states that it stores push tokens to enable delivery and processes notification content in memory and message queues for delivery rather than storing that content in a database. Other delivery providers apply their own processing and retention practices. You can disable notification display in device settings and manage reminder delivery in Evrenthia. Disabling delivery does not by itself delete previously stored registration records; account deletion and provider retention practices apply separately.</p>
       </section>
 
-      <section>
+      <section id="sharing">
         <h2>7. Data sharing</h2>
-        <p>We do not sell your personal information.</p>
-        <p>We may share or process information with service providers only as necessary to operate Evrenthia, including:</p>
+        <p>Information is processed with providers for the account, gameplay, subscription, advertising, consent and notification purposes described in this policy, including:</p>
         <ul>
-          <li>Amazon Web Services</li>
-          <li>Google AdMob</li>
-          <li>RevenueCat</li>
-          <li>Apple, when using Apple platform purchases</li>
-          <li>Google, when using Google Play purchases or advertising services</li>
+          <li><a href="https://aws.amazon.com/privacy/">Amazon Web Services</a>, for authentication, backend processing and storage</li>
+          <li><a href="https://policies.google.com/privacy">Google</a>, for AdMob, UMP, applicable advertising partners, and Google Play or Android push services where used</li>
+          <li><a href="https://www.revenuecat.com/privacy">RevenueCat</a>, for subscription and entitlement processing</li>
+          <li><a href="https://expo.dev/privacy">Expo (650 Industries)</a>, for push registration and delivery</li>
+          <li><a href="https://www.apple.com/legal/privacy/">Apple</a>, for Apple platform purchases and iOS push delivery</li>
         </ul>
         <p>We may also disclose information where required by law, legal process, or to protect the security and integrity of Evrenthia and its users.</p>
       </section>
 
-      <section>
+      <section id="retention">
         <h2>8. Data retention</h2>
         <p>We retain account and application information for as long as reasonably necessary to provide Evrenthia, maintain security, comply with legal obligations, and resolve disputes.</p>
-        <p>Some information may remain temporarily in backups or provider systems after deletion where required for security, legal, fraud-prevention, or operational purposes.</p>
+        <p>Retention varies by the type of information, account status, operational needs and applicable requirements. Some records may remain in backups, logs or provider systems after account deletion for security, legal, fraud-prevention, transactional or operational purposes. Providers may retain information under their own policies.</p>
       </section>
 
-      <section>
+      <section id="deletion">
         <h2>9. Account and data deletion</h2>
-        <p>You may request deletion of your Evrenthia account and associated application data using the account deletion feature within the app.</p>
-        <p>When an account is deleted, Evrenthia will delete or disassociate account information under our control, subject to information that must be retained for legal, security, fraud-prevention, or transactional purposes.</p>
-        <p>Information held independently by third-party providers may be subject to those providers' own retention policies.</p>
+        <p>To delete your Evrenthia account, open <strong>Profile → Account actions → Delete Account</strong> and follow the confirmation steps. If you cannot access your account or need help with a deletion request, contact us at the email address below.</p>
+        <p>The account deletion feature removes your account's application records and Amazon Cognito login. Separate purchase records, operational logs, backups and other retained information may be subject to legal, security, fraud-prevention or transactional retention requirements. If deletion does not complete, follow the app's retry instructions or contact us for assistance.</p>
+        <p>Deleting your Evrenthia account does not cancel a subscription billed by Apple or Google; manage or cancel that subscription through the applicable store. It also does not automatically erase records held independently by Apple, Google, RevenueCat or other providers. Contact us about data under our control or consult the relevant provider for information about its independent records and privacy rights.</p>
       </section>
 
-      <section>
+      <section id="choices">
         <h2>10. Your privacy choices</h2>
         <p>Depending on your location, you may have rights regarding your personal information, including the ability to:</p>
         <ul>
@@ -174,38 +204,41 @@
           <li>Request deletion</li>
           <li>Object to or restrict certain processing</li>
           <li>Withdraw consent where processing is based on consent</li>
+          <li>Receive a copy of your information or exercise applicable data-portability rights</li>
         </ul>
-        <p>Advertising and consent preferences may also be available through Evrenthia's privacy controls or the consent interface presented by Google.</p>
+        <p>On supported app versions, when UMP requires a privacy-options entry point, open <strong>Profile → Legal &amp; support → Ad privacy options</strong> to review or change available advertising consent choices. This entry point is available to Free and Premium users who have completed onboarding. Available messages and options depend on your region and applicable requirements.</p>
+        <p>Changing consent causes Evrenthia to recheck whether further ad requests are permitted. Premium removes advertisements, but account, purchase, optional notification and necessary consent processing may still occur. You can also manage notifications in Profile and in your device settings, and use account deletion to request removal of account data.</p>
+        <p>Contact us to exercise applicable privacy rights or ask about advertising-related data use. We may need to verify your identity before acting on a request. Do not send your password or full payment details. Depending on your location, you may also have the right to complain to your local privacy regulator.</p>
       </section>
 
-      <section>
+      <section id="children">
         <h2>11. Children's privacy</h2>
         <p>Evrenthia is not intended for children under 13.</p>
-        <p>We do not knowingly collect personal information from children under 13. If we learn that such information has been collected, we will take reasonable steps to delete it.</p>
+        <p>We do not knowingly collect personal information from children under 13. If you believe a child under 13 has provided personal information, contact us so we can review the situation and take appropriate steps, including deletion of information under our control where required.</p>
       </section>
 
-      <section>
+      <section id="security">
         <h2>12. Security</h2>
         <p>We use reasonable technical and organizational safeguards designed to protect user information, including authenticated access and server-side authorization controls.</p>
         <p>However, no electronic system or method of transmission can be guaranteed to be completely secure.</p>
       </section>
 
-      <section>
+      <section id="international">
         <h2>13. International users</h2>
         <p>Evrenthia is operated from the United States. If you use Evrenthia from another country, your information may be transferred to and processed in the United States or other locations where our service providers operate.</p>
       </section>
 
-      <section>
+      <section id="changes">
         <h2>14. Changes to this policy</h2>
         <p>We may update this Privacy Policy from time to time.</p>
         <p>When changes are made, the "Last updated" date at the top of this policy will be revised. Material changes may also be communicated through the app where appropriate.</p>
       </section>
 
-      <section>
+      <section id="contact">
         <h2>15. Contact</h2>
         <p>If you have questions about this Privacy Policy or your personal information, contact:</p>
         <address>
-          <p>owen.segala@gmail.com</p>
+          <p><a class="external-link" href="mailto:owen.segala@gmail.com">owen.segala@gmail.com</a></p>
           <p>Evrenthia<br>United States</p>
         </address>
       </section>
