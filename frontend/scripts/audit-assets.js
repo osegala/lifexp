@@ -118,6 +118,9 @@ function describe(file) {
   if (parts[0] === "ui") {
     type = "UI materials";
     id = basename;
+  } else if (parts[0] === "onboarding") {
+    type = "backgrounds";
+    id = `onboarding:${basename}`;
   } else if (parts[0] === "avatar" && parts[1] === "v2") {
     const group = parts[2];
     const avatarTypes = {

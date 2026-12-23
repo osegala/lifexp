@@ -37,7 +37,7 @@ function hooks() {
   useEffect: (fn, deps) => { const key = cursor++; if (!state[key] || deps.some((value, i) => value !== state[key][i])) { state[key] = deps; effects.push(fn); } } };
   return { react, render(fn) { cursor = 0; const result = fn(); while (effects.length) effects.shift()(); return result; } };
 }
-const native = { Platform: { select: options => options.default }, StyleSheet: { create: value => value }, ...Object.fromEntries(["View", "Text", "Switch", "Pressable"].map(name => [name, name])) };
+const native = { Keyboard: { dismiss() {} }, Platform: { select: options => options.default }, StyleSheet: { create: value => value }, ...Object.fromEntries(["View", "Text", "Switch", "Pressable"].map(name => [name, name])) };
 const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree?.props ? [tree, ...nodes(tree.props.children)] : [];
 const text = tree => typeof tree === "string" ? tree : Array.isArray(tree) ? tree.map(text).join("") : tree?.props ? text(tree.props.children) : "";
 

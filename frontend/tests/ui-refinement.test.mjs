@@ -19,7 +19,9 @@ function load(path, imports) {
     if (id === "./PaperTexture") return "PaperTexture";
     if (id === "./FantasyMaterial") return "FantasyMaterial";
     if (id === "./ButtonSurface") return { __esModule: true, default: "ButtonSurface", buttonHitArea: { backgroundColor: "transparent", borderWidth: 0, shadowOpacity: 0, elevation: 0 } };
-    assert.ok(id in imports, `Missing mock ${id}`); return imports[id];
+    const key = id in imports ? id : id.startsWith("../") ? id.replace("../", "../src/") : id;
+    if (id.endsWith("/context/GameFeedbackContext") && !(key in imports)) return { useInteractionFeedback: () => () => {} };
+    assert.ok(key in imports, `Missing mock ${id}`); return imports[key];
   }, exports);
   return exports;
 }
@@ -30,8 +32,9 @@ const flat = styles => Object.assign({}, ...styles.flat(Infinity).filter(Boolean
 
 function hooks() {
   let index = 0; const state = [];
-  return { useState(initial) { const i = index++; if (!(i in state)) state[i] = initial;
+  return { useEffect() {}, useState(initial) { const i = index++; if (!(i in state)) state[i] = initial;
     return [state[i], value => { state[i] = typeof value === "function" ? value(state[i]) : value; }]; },
+    useRef(current) { const i = index++; if (!(i in state)) state[i] = { current }; return state[i]; },
     render(fn) { index = 0; return fn(); } };
 }
 
@@ -110,15 +113,18 @@ test("tray drags clamp and snap; handle taps and accessibility actions resize wi
 });
 
 function authScreen(name, auth) {
-  const h = hooks(); const routes = [];
-  const Screen = load(`../app/${name}.tsx`, {
+  const h = hooks(); const routes = [], defaults = [];
+  const Screen = load(name === "register" ? "../src/components/AccountRegistrationForm.tsx" : `../app/${name}.tsx`, {
     react: h, "react-native": native, "expo-router": { router: { replace: x => routes.push(x), push: x => routes.push(x) } },
     "../src/components/ui/AuthFrame": "Frame", "../src/components/LifeButton": "Button", "../src/components/LifeInput": "Input",
+    "../src/components/LegalLinks": "LegalLinks", "../src/components/PasswordRecovery": "PasswordRecovery",
     "../src/components/ui/Buttons": { PrimaryButton: "Button", SecondaryButton: "Button" },
+    "../src/auth/cognito": { resendRegistrationCode: async () => {} },
     "../src/context/AuthContext": { useAuth: () => auth }, "../src/auth/errors": { authErrorMessage: () => "Try again" }, "../src/theme/theme": theme,
+    "../src/context/GameFeedbackContext": { useGameFeedback: () => ({ newAccountDefaults: async () => defaults.push("new-account") }) },
   }).default;
   const render = () => h.render(Screen);
-  return { render, routes, fill(label, value) { const input = nodes(render()).find(n => n.type === "Input" && n.props.accessibilityLabel === label); assert.ok(input); input.props.onChangeText(value); },
+  return { render, routes, defaults, fill(label, value) { const input = nodes(render()).find(n => n.type === "Input" && n.props.accessibilityLabel === label); assert.ok(input); input.props.onChangeText(value); },
     async press(title) { const action = nodes(render()).find(n => n.type === "Button" && n.props.title === title); assert.ok(action); assert.ok(!action.props.disabled); await action.props.onPress(); } };
 }
 
@@ -130,19 +136,89 @@ test("restyled sign-in keeps trimming, validation, Cognito callback and existing
   assert.deepEqual(calls, [["hero@example.test", "fixture-only"]]); assert.deepEqual(ui.routes, ["/"]);
 });
 
+test("Login opens password recovery in place and clears the prior password on return", async () => {
+  const ui = authScreen("login", { login: async () => assert.fail("Recovery must not sign in"), sessionNotice: "" });
+  ui.fill("Email", "hero@example.test"); ui.fill("Password", "old-fixture-only");
+  await ui.press("Forgot password?");
+  const recovery = ui.render();
+  assert.equal(recovery.type, "PasswordRecovery"); assert.equal(recovery.props.initialEmail, "hero@example.test");
+  assert.deepEqual(ui.routes, []);
+  recovery.props.onBack();
+  assert.equal(nodes(ui.render()).find(n => n.props.accessibilityLabel === "Password").props.value, "");
+});
+
 test("restyled registration retains entered credentials for email confirmation and never creates a profile", async () => {
   const calls = []; const ui = authScreen("register", {
     register: async (...args) => { calls.push(["register", ...args]); return "CONFIRM_SIGN_UP"; },
-    confirmRegistration: async (...args) => calls.push(["confirm", ...args]), login() { throw new Error("Confirmation owns login"); },
+    confirmAccount: async (...args) => calls.push(["confirm", ...args]), login: async (...args) => calls.push(["login", ...args]),
   });
   ui.fill("Display name", " Rowan "); ui.fill("Email", " hero@example.test "); ui.fill("Password", "Fixture-only-123!");
+  ui.fill("Confirm password", "Fixture-only-123!");
   await ui.press("Create account");
   assert.equal(ui.render().props.title, "Check your email");
   const fields = nodes(ui.render()).filter(n => n.type === "Input");
-  assert.deepEqual(fields.map(n => n.props.accessibilityLabel), ["Email confirmation code"]);
+  assert.deepEqual(fields.map(n => n.props.accessibilityLabel), ["Email confirmation code", "Password"]);
   ui.fill("Email confirmation code", " 123456 "); await ui.press("Confirm Account");
-  assert.deepEqual(calls, [["register", "Rowan", "hero@example.test", "Fixture-only-123!", "BOY"], ["confirm", "hero@example.test", "123456", "Fixture-only-123!"]]);
+  assert.deepEqual(calls, [["register", "Rowan", "hero@example.test", "Fixture-only-123!", "BOY"], ["confirm", "hero@example.test", "123456"], ["login", "hero@example.test", "Fixture-only-123!"]]);
   assert.deepEqual(ui.routes, ["/"]);
+});
+
+test("registration requires an exact nonempty confirmation and sends only the original credentials", async () => {
+  const calls = []; const ui = authScreen("register", {
+    register: async (...args) => { calls.push(args); return "DONE"; },
+    login: async (...args) => calls.push(args),
+  });
+  ui.fill("Display name", "Rowan"); ui.fill("Email", "hero@example.test"); ui.fill("Password", "Fixture-only-123!");
+  const action = () => nodes(ui.render()).find(n => n.type === "Button" && n.props.title === "Create account");
+  const confirmation = () => nodes(ui.render()).find(n => n.props.accessibilityLabel === "Confirm password");
+  assert.equal(action().props.disabled, true);
+  confirmation().props.onBlur();
+  assert.ok(nodes(ui.render()).some(n => n.props.accessibilityRole === "alert" && n.props.children === "Confirm your password."));
+  await action().props.onPress(); assert.equal(calls.length, 0);
+  for (const mismatch of ["fixture-only-123!", "Fixture-only-123! "]) {
+    ui.fill("Confirm password", mismatch);
+    assert.equal(action().props.disabled, true);
+    assert.ok(nodes(ui.render()).some(n => n.props.accessibilityRole === "alert" && n.props.children === "Passwords do not match."));
+    await action().props.onPress(); assert.equal(calls.length, 0);
+  }
+  ui.fill("Confirm password", "Fixture-only-123!");
+  assert.equal(action().props.disabled, false);
+  assert.ok(nodes(ui.render()).filter(n => n.type === "Input" && n.props.secureTextEntry).length === 2);
+  await ui.press("Create account");
+  assert.deepEqual(calls, [["Rowan", "hero@example.test", "Fixture-only-123!", "BOY"], ["hero@example.test", "Fixture-only-123!"]]);
+  assert.deepEqual(ui.routes, ["/"]);
+});
+
+test("same-tick repeated registration and confirmation presses send one request each", async () => {
+  let finishRegister, finishConfirm; const calls = [];
+  const ui = authScreen("register", {
+    register: (...args) => { calls.push(["register", ...args]); return new Promise(resolve => { finishRegister = resolve; }); },
+    confirmAccount: (...args) => { calls.push(["confirm", ...args]); return new Promise(resolve => { finishConfirm = resolve; }); },
+    login: async () => {},
+  });
+  ui.fill("Display name", "Rowan"); ui.fill("Email", "hero@example.test");
+  for (const label of ["Password", "Confirm password"]) ui.fill(label, "Fixture-only-123!");
+  const register = nodes(ui.render()).find(n => n.props.title === "Create account").props.onPress;
+  const first = register(); await register(); assert.equal(calls.length, 1);
+  finishRegister("CONFIRM_SIGN_UP"); await first;
+  ui.fill("Email confirmation code", "123456");
+  const confirm = nodes(ui.render()).find(n => n.props.title === "Confirm Account").props.onPress;
+  const second = confirm(); await confirm(); assert.equal(calls.length, 2);
+  finishConfirm(); await second; assert.deepEqual(ui.routes, ["/"]);
+});
+
+test("new-account music defaults follow successful signup and authenticated confirmation only", async () => {
+  let fail = true;
+  const ui = authScreen("register", { register: async () => "CONFIRM_SIGN_UP", confirmAccount: async () => {
+    if (fail) throw new Error("profile unavailable");
+  }, login: async () => {} });
+  ui.fill("Display name", "Rowan"); ui.fill("Email", "hero@example.test");
+  for (const label of ["Password", "Confirm password"]) ui.fill(label, "Fixture-only-123!");
+  await ui.press("Create account"); assert.deepEqual(ui.defaults, []);
+  ui.fill("Email confirmation code", "123456"); await ui.press("Confirm Account"); assert.deepEqual(ui.defaults, []);
+  fail = false; await ui.press("Confirm Account"); assert.deepEqual(ui.defaults, ["new-account"]);
+  const existing = authScreen("login", { login: async () => {} }); existing.fill("Email", "hero@example.test"); existing.fill("Password", "fixture-only");
+  await existing.press("Enter Evrenthia"); assert.deepEqual(existing.defaults, []);
 });
 
 
