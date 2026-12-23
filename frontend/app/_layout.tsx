@@ -1,13 +1,16 @@
 import GameNoticeHost from "../src/components/GameNoticeHost";
 import { Stack, usePathname } from "expo-router";
-import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Image, StyleSheet, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { AuthProvider, useAuth } from "../src/context/AuthContext";
 import SessionRecovery from "../src/components/SessionRecovery";
 import { uiTheme as ui } from "../src/theme/theme";
-import { authDestination } from "../src/auth/destination";
+import { adventureDestination } from "../src/auth/destination";
+import { AdventureProvider, useAdventure } from "../src/context/AdventureContext";
+
+import { GameFeedbackProvider } from "../src/context/GameFeedbackContext";
 
 export default function RootLayout() {
   const pathname = usePathname();
@@ -17,7 +20,7 @@ export default function RootLayout() {
         <View style={styles.foundation}>
           <StatusBar style={pathname === "/base" ? "light" : "dark"} />
           <AuthProvider>
-            <SessionNavigator pathname={pathname} />
+            <GameFeedbackProvider><AdventureProvider><SessionNavigator pathname={pathname} /></AdventureProvider></GameFeedbackProvider>
           </AuthProvider>
         </View>
       </SafeAreaProvider>
@@ -27,18 +30,26 @@ export default function RootLayout() {
 
 function SessionNavigator({ pathname }: { pathname: string }) {
   const { token, user, loading, sessionError } = useAuth();
+  const { draft, loaded } = useAdventure();
 
-  if (loading) {
-    return <View style={styles.loading}><ActivityIndicator size="large" color={ui.colors.primary} /></View>;
+  if (loading || !loaded) {
+    return <View style={styles.loading}>
+      <Image source={require("../assets/images/evrenthia-wordmark.png")} style={styles.logo}
+        resizeMode="contain" accessible accessibilityLabel="Evrenthia" />
+      <ActivityIndicator style={styles.progress} size="large" color={ui.colors.primary} accessibilityLabel="Loading Evrenthia" />
+    </View>;
   }
   if (sessionError && !user) return <SessionRecovery fullScreen />;
-  const destination = authDestination(token, user);
+  const destination = adventureDestination(token, user, draft);
 
   return (
     <View style={styles.root}>
       {token && sessionError ? <SessionRecovery /> : null}
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: "transparent" } }}>
         <Stack.Screen name="index" />
+        <Stack.Protected guard={destination === "/adventure"}>
+          <Stack.Screen name="adventure" />
+        </Stack.Protected>
         <Stack.Protected guard={destination === "/onboarding"}>
           <Stack.Screen name="onboarding" />
         </Stack.Protected>
@@ -69,4 +80,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  logo: { width: 280, maxWidth: "90%", aspectRatio: 1671 / 941 },
+  progress: { position: "absolute", top: "50%", marginTop: 104 },
 });

@@ -5,6 +5,7 @@ import { Platform, StyleSheet, Text } from "react-native";
 import { useEntitlements } from "../src/entitlements/useEntitlements";
 import LifeCard from "../src/components/LifeCard";
 import LifeButton from "../src/components/LifeButton";
+import LegalLinks from "../src/components/LegalLinks";
 import { ScreenShell } from "../src/components/ui/Primitives";
 import { uiTheme as ui } from "../src/theme/theme";
 import { useAuth } from "../src/context/AuthContext";
@@ -25,13 +26,14 @@ export default function PremiumScreen() {
     <LifeCard tone="parchment" framed>
       <Text style={styles.heading}>Premium benefits</Text>
       <Text style={styles.copy}>• No ads</Text>
-      <Text style={styles.copy}>• Premium cosmetic and content access as released</Text>
-      <Text style={styles.copy}>• More premium benefits may be added later</Text>
+      <Text style={styles.copy}>• Access to the Premium cosmetic collection</Text>
     </LifeCard>
-    {!billing.provider.available ? <Text style={styles.copy}>Subscriptions are available in the configured iOS/Android app, not on web or Expo Go. Store billing is currently unavailable here.</Text> : null}
+    {!billing.provider.available ? <Text style={styles.copy}>Subscriptions are currently unavailable on this device. Your core productivity features remain available.</Text> : null}
     {state.error ? <GameNotice title="Store status" message={state.error} variant="error" /> : null}
     {state.message ? <GameNotice title={state.verificationPending ? "Verifying plan" : "Store status"} message={state.message}
       variant={state.verificationPending ? "info" : entitlement.premium ? "success" : "info"} /> : null}
+    <Text style={styles.copy}>Monthly and yearly plans renew automatically at the displayed store price unless canceled at least 24 hours before the current period ends. Payment is charged to your app store account. Manage or cancel in your store’s subscription settings.</Text>
+    <LegalLinks />
     {entitlement.premium ? <LifeButton tone="parchment" title="Manage Subscription" disabled={state.busy || !state.ready} onPress={() => void billing.manage()} />
       : state.options.map(option => <LifeButton tone="parchment" key={option.id} title={`Subscribe ${option.label} · ${option.price}`}
         disabled={state.busy || !state.ready || state.verificationPending || !entitlement.confirmed || entitlement.loading}

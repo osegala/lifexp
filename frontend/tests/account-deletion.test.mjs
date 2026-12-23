@@ -46,7 +46,15 @@ test("failed deletion keeps the session and displays a canonical safe error", ()
   const cleanup = profile.indexOf("clearDeletedAccountSession()", request);
   const error = profile.indexOf('apiError(error, "Could not delete your account. Please try again.")', request);
   assert.ok(request >= 0 && cleanup > request && error > cleanup);
-  assert.match(profile, /showGameNotice\("Account not deleted", apiError\(/);
+  assert.match(profile, /showGameNotice\("Account deletion incomplete", apiError\(/);
+});
+
+test("subscription cancellation is explained without blocking immediate account deletion", () => {
+  assert.match(profile, /cancel it in your app store before deleting/);
+  assert.match(profile, /You can still delete your account immediately/);
+  assert.match(profile, /title="Manage store subscriptions"/);
+  assert.match(profile, /https:\/\/apps\.apple\.com\/account\/subscriptions\//);
+  assert.match(profile, /Could not open subscription settings/);
 });
 
 test("frontend contains no Cognito admin deletion API", () => {

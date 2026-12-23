@@ -207,6 +207,16 @@ export class AuthSession {
     }
   };
 
+  // Apply only a name confirmed by PATCH /me; never replace balances, identity or entitlements.
+  confirmDisplayName = (userId: string, displayName: string) => {
+    if (!this.state.token || String(this.state.user?.id) !== userId || this.accountId !== userId) return false;
+    this.cache?.invalidate(userId, ["profile"]);
+    const cached = this.cache?.peek(userId, "profile");
+    if (cached) this.cache?.set(userId, "profile", { ...cached, displayName });
+    this.update({ user: { ...this.state.user!, username: displayName } });
+    return true;
+  };
+
   refreshUser = (): Promise<boolean> => {
     if (!this.state.token) return Promise.resolve(false);
     const revision = this.revision;
@@ -319,7 +329,7 @@ export class AuthSession {
     return promise;
   }
 
-  login = async (email: string, password: string) => {
+  login = async (email: string, password: string, beforeReady?: (user: User) => Promise<void>) => {
     await this.signOutPending;
     const expectedRevision = this.revision;
     const identity = await this.auth.signIn(email, password);
@@ -338,6 +348,11 @@ export class AuthSession {
       if (!await this.fetchUser(revision, identity)) {
         throw new Error("The account profile could not be loaded.");
       }
+      if (beforeReady) {
+        if (revision !== this.revision || !this.state.user || String(this.state.user.id) !== identity.userId) throw new Error("Account changed during sign-in.");
+        await beforeReady(this.state.user);
+        if (revision !== this.revision) throw new Error("Account changed during sign-in.");
+      }
     } finally {
       if (revision === this.revision) this.update({ loading: false });
     }
@@ -348,7 +363,10 @@ export class AuthSession {
     email: string,
     password: string,
     _bodyType: "BOY" | "GIRL",
-  ): Promise<RegistrationStep> => this.auth.signUp(displayName, email, password);
+    onCreated?: (subject: string) => Promise<void>,
+  ): Promise<RegistrationStep> => this.auth.signUp(displayName, email, password, onCreated);
+
+  confirmAccount = (email: string, code: string) => this.auth.confirmSignUp(email, code);
 
   confirmRegistration = async (email: string, confirmationCode: string, password: string) => {
     await this.auth.confirmSignUp(email, confirmationCode);

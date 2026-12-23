@@ -5,6 +5,9 @@ import {
   signIn,
   signOut,
   signUp,
+  resetPassword,
+  confirmResetPassword,
+  resendSignUpCode,
 } from "aws-amplify/auth";
 import { environment } from "../config/environment";
 
@@ -19,8 +22,10 @@ export type RegistrationStep = "CONFIRM_SIGN_UP" | "DONE";
 export type CognitoAuth = {
   getSession: (forceRefresh?: boolean) => Promise<CognitoIdentity | null>;
   signIn: (email: string, password: string) => Promise<CognitoIdentity>;
-  signUp: (displayName: string, email: string, password: string) => Promise<RegistrationStep>;
+  signUp: (displayName: string, email: string, password: string, onCreated?: (subject: string) => Promise<void>) => Promise<RegistrationStep>;
   confirmSignUp: (email: string, confirmationCode: string) => Promise<void>;
+  resetPassword: (email: string) => Promise<void>;
+  confirmResetPassword: (email: string, confirmationCode: string, newPassword: string) => Promise<void>;
   signOut: () => Promise<void>;
 };
 
@@ -57,7 +62,7 @@ export const cognitoAuth: CognitoAuth = {
     if (!identity) throw new Error("Cognito sign-in completed without an ID token.");
     return identity;
   },
-  async signUp(displayName, email, password) {
+  async signUp(displayName, email, password, onCreated) {
     const result = await signUp({
       username: email,
       password,
@@ -66,6 +71,11 @@ export const cognitoAuth: CognitoAuth = {
     const step = result.nextStep.signUpStep;
     if (step !== "CONFIRM_SIGN_UP" && step !== "DONE") {
       throw new Error(`Cognito sign-up requires unsupported step: ${step}.`);
+    }
+    // Bind personalized drafts to Cognito's returned identity, never an email guess.
+    if (onCreated) {
+      if (!result.userId) throw new Error("Account creation did not return an identity. Sign in to recover your account.");
+      await onCreated(result.userId);
     }
     return step;
   },
@@ -78,4 +88,14 @@ export const cognitoAuth: CognitoAuth = {
   async signOut() {
     await signOut();
   },
+  async resetPassword(email) {
+    await resetPassword({ username: email });
+  },
+  async confirmResetPassword(email, confirmationCode, newPassword) {
+    await confirmResetPassword({ username: email, confirmationCode, newPassword });
+  },
 };
+
+export async function resendRegistrationCode(email: string) {
+  await resendSignUpCode({ username: email });
+}

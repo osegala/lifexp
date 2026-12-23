@@ -21,6 +21,17 @@ const deferred = () => {
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
 };
+
+test("onboarding identity recovery receives the authenticated profile while routing stays loading until its durable callback finishes", async t => {
+  const h = harness(t, { session: null }); await h.ready();
+  h.profile = config => response(config, { ...profile, onboardingCompleted: false });
+  const gate = deferred(); let received;
+  const login = h.authSession.login("fixture@example.test", "fixture-only", async user => { received = user; await gate.promise; });
+  await nextTick();
+  assert.equal(received.id, nextIdentity.userId); assert.equal(received.onboardingCompleted, false);
+  assert.equal(h.authSession.getSnapshot().loading, true);
+  gate.resolve(); await login; assert.equal(h.authSession.getSnapshot().loading, false);
+});
 const premiumEntitlement = { ...FREE_ENTITLEMENTS, plan: "PREMIUM", premium: true, adsEnabled: false,
   subscriptionStatus: "ACTIVE", expiresAt: "2099-01-01T00:00:00Z", source: "TEST" };
 const response = (config, data) => ({ config, data, status: 200, statusText: "OK", headers: {} });
@@ -665,4 +676,16 @@ test("an older session refresh cannot undo a confirmed profile change or use cac
   assert.equal(h.authSession.getSnapshot().user.coins, 73);
   assert.equal(h.authSession.getSnapshot().user.onboardingCompleted, true);
   assert.deepEqual(cache.peek(identity.userId, "profile"), confirmed);
+});
+
+test("confirmed display-name changes immediately update every session consumer without touching identity, rewards or Premium", async t => {
+  const { cache } = memoryCache(); const h = harness(t, { cache }); await h.ready();
+  const before = h.authSession.getSnapshot();
+  assert.equal(h.authSession.confirmDisplayName(identity.userId, "Mira Dawnmere"), true);
+  assert.deepEqual(h.authSession.getSnapshot(), { ...before, user: { ...before.user, username: "Mira Dawnmere" } });
+  assert.equal(cache.peek(identity.userId, "profile").displayName, "Mira Dawnmere");
+  assert.equal(h.authSession.confirmDisplayName(nextIdentity.userId, "Wrong account"), false);
+  h.profile = () => { throw new Error("offline"); }; await h.authSession.refreshUser();
+  assert.equal(h.authSession.getSnapshot().user.username, "Mira Dawnmere");
+  await h.authSession.logout(); assert.equal(h.authSession.confirmDisplayName(identity.userId, "Late response"), false);
 });

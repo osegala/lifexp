@@ -16,7 +16,7 @@ test("Cognito device-test failures use actionable, non-sensitive messages", () =
 
 test("auth errors never expose exception details, credentials, or tokens", () => {
   const sensitive = "password=hunter2 token=header.payload.signature";
-  for (const action of ["signUp", "confirm", "signIn"]) {
+  for (const action of ["signUp", "confirm", "signIn", "resetPassword", "confirmResetPassword"]) {
     const message = authErrorMessage(namedError("InternalErrorException", sensitive), action);
     assert.doesNotMatch(message, /hunter2|header\.payload|InternalErrorException/);
   }

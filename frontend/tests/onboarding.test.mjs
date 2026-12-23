@@ -5,7 +5,8 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import ts from "typescript";
 import * as progress from "../src/onboarding/progress.ts";
-import { authDestination } from "../src/auth/destination.ts";
+import { authDestination, adventureDestination } from "../src/auth/destination.ts";
+import * as adventure from "../src/onboarding/adventure.ts";
 import * as appearance from "../src/avatar/appearance.ts";
 import * as theme from "../src/theme/theme.ts";
 import { apiRoutes } from "../src/api/routes.ts";
@@ -102,7 +103,7 @@ function hooks() {
 const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree?.props
   ? [tree, ...nodes(typeof tree.type === "function" ? tree.type(tree.props) : tree.props.children)] : [];
 const text = tree => typeof tree === "string" || typeof tree === "number" ? String(tree) : Array.isArray(tree) ? tree.map(text).join("") : tree?.props ? text(tree.props.children) : "";
-async function screen({ storage = new Map(), failAvatar = false, failFinish = false, failLoad = false, platform = "web" } = {}) {
+async function screen({ storage = new Map(), failAvatar = false, failFinish = false, failLoad = false, platform = "web", profile = { ...appearance.DEFAULT_APPEARANCE } } = {}) {
   const h = hooks(), calls = [], cached = []; let complete = false, serial = 0;
   const auth = { user: { id: "new", timeZone: "UTC", onboardingCompleted: false },
     refreshUser: async () => { auth.user.onboardingCompleted = complete; return true; }, logout: async () => { calls.push(["logout"]); } };
@@ -111,8 +112,9 @@ async function screen({ storage = new Map(), failAvatar = false, failFinish = fa
     "react-native": { ...Object.fromEntries(["ActivityIndicator", "Pressable", "ScrollView", "Text", "View"].map(x => [x, x])),
       StyleSheet: { create: x => x }, Platform: { OS: platform, select: value => value.default }, AccessibilityInfo: {}, findNodeHandle: () => null },
     "../src/api/client": { apiError, api: {
-      get: async route => { if (failLoad) throw new Error("offline"); return { data: route === apiRoutes.me ? appearance.DEFAULT_APPEARANCE : { time: { date: "2026-10-07", weekday: "WED", timeZone: "UTC" }, tasks: [] } }; },
+      get: async route => { if (failLoad) throw new Error("offline"); return { data: route === apiRoutes.me ? profile : { time: { date: "2026-10-07", weekday: "WED", timeZone: "UTC" }, tasks: [] } }; },
       patch: async (route, body) => { calls.push([route, body]); if (body.onboardingCompleted ? failFinish : failAvatar) throw new Error("offline");
+        Object.assign(profile, body);
         if (body.onboardingCompleted) complete = true; return { data: body }; },
     } }, "../src/api/routes": { apiRoutes }, "../src/context/AuthContext": { useAuth: () => auth },
     "../src/avatar/appearance": appearance, "../src/avatar/localAppearance": { setLocalAppearance: async (...args) => cached.push(args) },
@@ -128,7 +130,7 @@ async function screen({ storage = new Map(), failAvatar = false, failFinish = fa
   }).Onboarding;
   const render = () => h.render(() => Screen({ userId: "new" }));
   render(); await tick(); render(); await tick();
-  return { render, calls, cached, auth, storage,
+  return { render, calls, cached, auth, storage, profile,
     setFailure: value => { failAvatar = failFinish = failLoad = value; },
     press: async label => { const b = nodes(render()).find(n => n.type === "Pressable" && n.props.accessibilityLabel === label); assert.ok(b, `Button ${label}`); assert.ok(!b.props.disabled); b.props.onPress(); await tick(); render(); await tick(); },
     child: name => nodes(render()).find(n => n.type === name)?.props,
@@ -158,6 +160,25 @@ test("avatar failure preserves draft and step; retry saves canonical fields and 
   ui.setFailure(false); await ui.press("Save appearance & continue");
   assert.equal(ui.cached[0][0], "new"); assert.equal(ui.cached[0][1].bodyType, "GIRL");
   assert.equal(progress.readProgress(ui.storage.get(progress.progressKey("new"))).step, 2);
+});
+
+test("every skin tone updates the onboarding preview, completes onboarding and survives profile reload", async () => {
+  for (const platform of ["ios", "android"]) for (const { id } of appearance.SKIN_COLORS) {
+    const ui = await screen({ storage: at(1), platform });
+    const saved = { ...appearance.DEFAULT_APPEARANCE, skinColorId: id, bodyType: id.endsWith("1") ? "GIRL" : "BOY", hairId: null };
+    ui.child("Appearance").onChange(saved);
+    assert.equal(ui.child("Avatar").skinColorId, id);
+    assert.equal(ui.child("Avatar").hairId, null);
+    await ui.press("Save appearance & continue");
+    assert.deepEqual(ui.cached[0], ["new", saved]);
+    await ui.press("Skip tasks for now"); await ui.press("Continue / skip reminders");
+    await ui.press("Continue to finish"); await ui.press("Enter Evrenthia");
+    assert.equal(ui.profile.onboardingCompleted, true);
+    const resumed = await screen({ storage: at(1), platform, profile: ui.profile });
+    assert.deepEqual(resumed.child("Appearance").appearance, saved);
+    assert.equal(resumed.child("Appearance").dirty, false);
+    assert.equal(resumed.child("Avatar").skinColorId, id);
+  }
 });
 
 test("one then three explicitly confirmed starter tasks persist returned IDs across remount without creating on load", async () => {
@@ -209,12 +230,14 @@ test("real root guards protect every main route while onboarding is incomplete a
   const Stack = Object.assign(({ children }) => children, { Screen: "Screen", Protected: ({ guard, children }) => guard ? children : null });
   const Root = loader("../app/_layout.tsx", {
     "expo-router": { Stack, usePathname: () => "/onboarding" }, "expo-status-bar": { StatusBar: "StatusBar" },
-    "../src/components/ui/PageBackground": "Background", "react-native": { View: "View", ActivityIndicator: "Spinner", StyleSheet: { create: x => x } },
+    "../src/components/ui/PageBackground": "Background", "../assets/images/evrenthia-wordmark.png": "logo",
+    "react-native": { View: "View", Image: "Image", ActivityIndicator: "Spinner", StyleSheet: { create: x => x } },
     "react-native-gesture-handler": { GestureHandlerRootView: "Gestures" },
     "react-native-safe-area-context": { SafeAreaProvider: "SafeAreaProvider", SafeAreaView: "SafeAreaView" },
     "../src/context/AuthContext": { AuthProvider: "AuthProvider", useAuth: () => session },
     "../src/ads/Ads": { AdProvider: "AdProvider" },
-    "../src/components/SessionRecovery": "Recovery", "../src/theme/theme": theme, "../src/auth/destination": { authDestination },
+    "../src/components/SessionRecovery": "Recovery", "../src/theme/theme": theme, "../src/auth/destination": { authDestination, adventureDestination },
+    "../src/context/AdventureContext": { AdventureProvider: "AdventureProvider", useAdventure: () => ({ draft: null, loaded: true }) },
   }).default;
   const screens = () => nodes(Root()).filter(n => n.type === "Screen").map(n => n.props.name);
   session = { token: "token", user: { onboardingCompleted: false }, loading: false };
@@ -225,8 +248,9 @@ test("real root guards protect every main route while onboarding is incomplete a
   assert.deepEqual(screens(), []); assert.ok(nodes(Root()).some(n => n.type === "Recovery" && n.props.fullScreen));
   session = { token: "token", user: null, loading: true };
   assert.deepEqual(screens(), []); assert.ok(nodes(Root()).some(n => n.type === "Spinner"));
+  assert.ok(nodes(Root()).some(n => n.type === "Image" && n.props.source === "logo" && n.props.accessibilityLabel === "Evrenthia"));
   session = { token: null, user: null, loading: false };
-  assert.deepEqual(screens(), ["index", "login", "register"]);
+  assert.deepEqual(screens(), ["index", "adventure", "login", "register"]);
 });
 
 test("account-local cleanup removes only this user's onboarding retry record alongside existing caches", async () => {
@@ -235,6 +259,7 @@ test("account-local cleanup removes only this user's onboarding retry record alo
     "expo-secure-store": { deleteItemAsync: async key => removed.push(key) },
     "react-native": { Platform: { OS: "ios" } }, "../avatar/localAppearance": { clearLocalAppearance: async id => removed.push(`appearance:${id}`) },
     "@react-native-async-storage/async-storage": { removeItem: async key => removed.push(key) }, "../onboarding/progress": progress,
+    "../onboarding/adventure": adventure,
   }).clearLocalAccountData;
   await cleanup("old-sub"); assert.ok(removed.includes(progress.progressKey("old-sub")));
   assert.ok(!removed.includes(progress.progressKey("new-sub")));
