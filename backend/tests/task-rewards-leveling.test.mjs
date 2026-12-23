@@ -9,7 +9,7 @@ import {
 import {
     TASK_REWARDS,
     resolveTaskReward
-} from "../layers/api-shared/nodejs/task-rewards.mjs";
+} from "../functions/get-tasks/task-rewards.mjs";
 import {
     validateTaskCreate,
     validateTaskPatch
@@ -21,9 +21,9 @@ test("task sizes have one canonical server reward mapping", () => {
     assert.deepEqual(TASK_REWARDS, {
         QUICK: { xp: 10, coins: 1 },
         SMALL: { xp: 20, coins: 2 },
-        NORMAL: { xp: 35, coins: 4 },
-        CHALLENGING: { xp: 50, coins: 6 },
-        BIG: { xp: 75, coins: 10 }
+        NORMAL: { xp: 35, coins: 5 },
+        CHALLENGING: { xp: 50, coins: 7 },
+        BIG: { xp: 75, coins: 12 }
     });
 });
 
@@ -55,13 +55,13 @@ test("legacy tasks infer canonical sizes from XP or default safely to NORMAL", (
         taskSize: "QUICK", xp: 10, coins: 1
     });
     assert.deepEqual(resolveTaskReward({ xpReward: "75" }), {
-        taskSize: "BIG", xp: 75, coins: 10
+        taskSize: "BIG", xp: 75, coins: 12
     });
     assert.deepEqual(resolveTaskReward({}), {
-        taskSize: "NORMAL", xp: 35, coins: 4
+        taskSize: "NORMAL", xp: 35, coins: 5
     });
     assert.deepEqual(resolveTaskReward({ taskSize: "INVALID", xpReward: "999" }), {
-        taskSize: "NORMAL", xp: 35, coins: 4
+        taskSize: "NORMAL", xp: 35, coins: 5
     });
 });
 

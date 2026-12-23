@@ -5,10 +5,12 @@ import { randomUUID } from "node:crypto";
 import { activityStreak } from "../layers/api-shared/nodejs/activity-streak.mjs";
 import * as goalsLogic from "../functions/get-goals/logic.mjs";
 import * as completionLogic from "../functions/complete-task/logic.mjs";
-import * as taskSchedule from "../layers/api-shared/nodejs/task-schedule.mjs";
+import * as taskSchedule from "../functions/complete-task/task-schedule.mjs";
+import * as occurrences from "../functions/complete-task/task-occurrences.mjs";
+import * as taskHttp from "../functions/complete-task/http.mjs";
 import * as http from "../layers/api-shared/nodejs/http.mjs";
 import * as leveling from "../layers/api-shared/nodejs/leveling.mjs";
-import * as rewards from "../layers/api-shared/nodejs/task-rewards.mjs";
+import * as rewards from "../functions/complete-task/task-rewards.mjs";
 import * as achievements from "../layers/progression-shared/nodejs/achievements.mjs";
 import * as buildings from "../layers/progression-shared/nodejs/building-effects.mjs";
 
@@ -113,11 +115,18 @@ async function fixture() {
     function handler(name, logic) {
         const imports = {
             "node:crypto": { randomUUID }, "@aws-sdk/client-dynamodb": sdk, "./logic.mjs": logic,
-            "/opt/nodejs/task-completion.mjs": completionLogic, "/opt/nodejs/task-schedule.mjs": taskSchedule,
-            "/opt/nodejs/http.mjs": http, "/opt/nodejs/leveling.mjs": leveling, "/opt/nodejs/task-rewards.mjs": rewards,
-            "/opt/nodejs/achievements.mjs": achievements, "/opt/nodejs/building-effects.mjs": buildings,
-            "/opt/nodejs/activity-streak.mjs": { activityStreak }
+            "./task-completion.mjs": completionLogic, "./task-schedule.mjs": taskSchedule,
+            "./task-occurrences.mjs": occurrences,
+            "/opt/nodejs/http.mjs": http, "./leveling.mjs": leveling, "./task-rewards.mjs": rewards,
+            "./achievements.mjs": achievements, "./building-effects.mjs": buildings,
+            "./activity-streak.mjs": { activityStreak }
         };
+        if (name === "complete-task") {
+            imports["./http.mjs"] = taskHttp;
+        } else {
+            imports["/opt/nodejs/activity-streak.mjs"] = { activityStreak };
+            imports["/opt/nodejs/building-effects.mjs"] = buildings;
+        }
         const source = readFileSync(new URL(`../functions/${name}/index.mjs`, import.meta.url), "utf8")
             .replace(/import\s*\{([^}]+)\}\s*from\s*"([^"]+)";/g, (_, members, path) =>
                 `const {${members.replace(/\bas\b/g, ":")}} = imports[${JSON.stringify(path)}];`)

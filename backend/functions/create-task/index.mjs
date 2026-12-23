@@ -15,7 +15,7 @@ import {
     unauthorized
 } from "/opt/nodejs/http.mjs";
 import { validateTaskCreate } from "/opt/nodejs/task-input.mjs";
-import { rewardForTaskSize } from "/opt/nodejs/task-rewards.mjs";
+import { rewardForTaskSize } from "./task-rewards.mjs";
 import { localDate } from "/opt/nodejs/dates.mjs";
 
 const client = new DynamoDBClient({});
