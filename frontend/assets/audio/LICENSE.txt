@@ -1,0 +1,46 @@
+Evrenthia audio — provenance and CC0 1.0 Universal
+
+ACTIVE AMBIENT MUSIC
+Track: Elven Companion.mp3
+Creator / publisher: kmontesdev
+Source: https://kmontesdev.itch.io/7-fantasy-music-tracks
+Creator profile: https://kmontesdev.itch.io/
+Retrieved: 2026-12-04
+License: CC0 Public Domain / CC0 1.0 Universal
+License reference: https://creativecommons.org/publicdomain/zero/1.0/
+Creator's statement: "under the CC0 Public domain license"; use includes
+"commercial or non-commercial" projects. The creator's page permits remixing
+and alteration; Evrenthia uses the original downloaded MP3 bytes unchanged.
+
+Bundled path: elven-companion.mp3 (filename normalized only).
+Original download name: Elven Companion.mp3.
+SHA-256: ea9955b7f1fc61d97eca0aab5635ab1a49f94a84ed4663a2a7081ff34d3f5167
+Size: 2,440,653 bytes. MPEG-1 Layer III, 128 kbps, 44,100 Hz, stereo.
+Duration: approximately 152.529 seconds (2 minutes 32.529 seconds).
+Original ID3 title: LoreBook - Elven Companion; artist tag: Kev.
+The public pack's creator is credited as kmontesdev; the original tags are
+preserved, with no claim of an independently verified identity behind them.
+No YouTube extraction, re-encoding, trimming, normalization or new recording.
+Native looping repeats the original file; listening/loop acceptance is still
+required on the next authorized iPhone candidate.
+
+ORIGINAL FEEDBACK AND LEGACY AMBIENT AUDIO
+
+These seven WAV files were synthesized specifically for Evrenthia from sine
+waves and envelopes by scripts/generate-feedback-audio.py. No third-party
+recordings, sample packs, melodies, game soundtracks or AI audio services were
+used. To the extent copyright applies, the contributor dedicates this generated
+material to the public domain under CC0 1.0 Universal:
+https://creativecommons.org/publicdomain/zero/1.0/
+
+wayfarer.wav: retired original 32-second ambient phrase, retained for historical
+integrity and generator reproducibility; no longer referenced by runtime code.
+complete.wav, reward.wav, achievement.wav, level.wav, purchase.wav, equip.wav:
+original short feedback motifs. Mono PCM, 22,050 Hz, 16 bits; no embedded metadata.
+complete.wav was refined for the December 2026 victory experience: an original
+1.15-second modal harp ascent, airy fifth and quiet synthesized coin accent.
+All seven existing WAVs retain their audio bytes; the six effects remain active.
+For these original WAVs, earlier music references were creative direction only;
+no YouTube audio, third-party recording, melody transcription or game sound was used.
+No attribution or royalty payment required. Final listening/device QA remains
+necessary; the generator is reproducible and the assets can be replaced later.

@@ -3,6 +3,7 @@ import { isFocusVisible } from "../utils/focus";
 import { useState, type ReactNode } from "react";
 import { ActivityIndicator, Platform, Text, Pressable, StyleSheet, type StyleProp, type ViewStyle } from "react-native";
 import { colors, radius, spacing, uiTheme } from "../theme/theme";
+import { useInteractionFeedback } from "../context/GameFeedbackContext";
 
 type Props = {
   title: string;
@@ -11,6 +12,8 @@ type Props = {
   disabled?: boolean;
   busy?: boolean;
   accessibilityLabel?: string;
+  accessibilityHint?: string;
+  feedback?: "button" | "tap" | "selection" | "none";
   leading?: ReactNode;
   framed?: boolean;
   tone?: "legacy" | "parchment";
@@ -24,21 +27,26 @@ export default function LifeButton({
   disabled = false,
   busy,
   accessibilityLabel,
+  accessibilityHint,
+  feedback = "button",
   leading,
   framed = false,
   tone = "legacy",
   style,
 }: Props) {
   const [focused, setFocused] = useState(false);
+  const interaction = useInteractionFeedback();
+  const unavailable = disabled || !!busy;
   const parchment = tone === "parchment";
   const framedSecondary = parchment && variant === "secondary" && framed;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? title}
-      accessibilityState={{ disabled, ...(busy !== undefined ? { busy } : {}) }}
-      onPress={onPress}
-      disabled={disabled}
+      accessibilityHint={accessibilityHint}
+      accessibilityState={{ disabled: unavailable, ...(busy !== undefined ? { busy } : {}) }}
+      onPress={event => { if (!unavailable) { if (feedback !== "none") interaction(feedback, event); onPress(); } }}
+      disabled={unavailable}
       hitSlop={parchment && variant === "secondary" ? { top: 2, bottom: 2 } : undefined}
       onPointerDown={() => setFocused(false)}
       onFocus={event => setFocused(isFocusVisible(event))}

@@ -7,6 +7,7 @@ import type { BottomTabNavigationOptions } from "expo-router/js-tabs";
 import { PlatformPressable } from "expo-router/react-navigation";
 import { Platform, StyleSheet, View, type ColorValue } from "react-native";
 import { uiTheme as ui } from "../theme/theme";
+import { useInteractionFeedback } from "../context/GameFeedbackContext";
 
 type TabButtonProps = Parameters<NonNullable<BottomTabNavigationOptions["tabBarButton"]>>[0];
 
@@ -24,10 +25,14 @@ export function TabIcon({ tab, focused, color }: { tab: keyof typeof tabIcons; f
   </View>;
 }
 
-function TabButton({ children, style, onFocus, onBlur, onPointerDown, ...props }: TabButtonProps) {
+function TabButton({ children, style, onFocus, onBlur, onPointerDown, onPress, ...props }: TabButtonProps) {
   const selected = props["aria-selected"] ?? props.accessibilityState?.selected;
   const [focused, setFocused] = useState(false);
+  const interaction = useInteractionFeedback();
+  const unavailable = !!(props.disabled || props.accessibilityState?.disabled || props["aria-disabled"] || props["aria-hidden"]);
   return <PlatformPressable {...props}
+    disabled={unavailable}
+    onPress={event => { if (!unavailable && onPress) { interaction("selection", event); onPress(event); } }}
     onPointerDown={event => { setFocused(false); onPointerDown?.(event); }}
     onFocus={event => { setFocused(isFocusVisible(event)); onFocus?.(event); }}
     onBlur={event => { setFocused(false); onBlur?.(event); }}

@@ -30,7 +30,7 @@ const time = { date: "2026-10-21", weekday: "WED", timeZone: profile.timeZone };
 const tasks: Task[] = ['Read a chapter', 'Take an afternoon walk', 'Plan tomorrow'].map((title, index) => ({
   taskId: String(index), title, description: null, taskSize: "NORMAL", repeatType: "DAILY", repeatDays: [],
   active: true, archived: false, completed: false, completedToday: false, isScheduledToday: true, isDueToday: true,
-  currentStreak: 0, bestStreak: 0, xpReward: 35, coinReward: 4, dueTime: '09:00',
+  currentStreak: 0, bestStreak: 0, xpReward: 35, coinReward: 5, dueTime: '09:00',
 }));
 const gear = (itemId: string, name: string, category: string, assetKey: string): ShopItem => ({
   itemId, name, category, assetKey, price: 0, effectivePrice: 0, requiredLevel: 1, effectiveRequiredLevel: 1,
@@ -76,8 +76,8 @@ if (__DEV__ && Platform.OS === 'web') {
       const task = tasks.find(row => row.taskId === path.split('/')[2])!;
       task.completedToday = true; task.isDueToday = false;
       const previous = { level: 6, totalXp: profile.xp, xpIntoLevel: profile.xpIntoLevel, xpForNextLevel: 360, xpToNextLevel: 360 - profile.xpIntoLevel };
-      profile.xp += 35; profile.xpIntoLevel += 35; profile.coins += 4;
-      data = { task, rewards: { xp: 35, coins: 4, worldPoints: 0 }, progression: { ...previous, totalXp: profile.xp, xpIntoLevel: profile.xpIntoLevel, xpToNextLevel: 360 - profile.xpIntoLevel, previousLevel: 6, leveledUp: false, previous }, player: { xp: profile.xp, coins: profile.coins, worldPoints: profile.worldPoints, level: 6, tasksCompleted: 1 }, time: { date: time.date, completedAt: '2026-10-21T12:00:00Z' }, newAchievements: [] };
+      profile.xp += task.xpReward; profile.xpIntoLevel += task.xpReward; profile.coins += task.coinReward;
+      data = { task, rewards: { xp: task.xpReward, coins: task.coinReward, worldPoints: 0 }, progression: { ...previous, totalXp: profile.xp, xpIntoLevel: profile.xpIntoLevel, xpToNextLevel: 360 - profile.xpIntoLevel, previousLevel: 6, leveledUp: false, previous }, player: { xp: profile.xp, coins: profile.coins, worldPoints: profile.worldPoints, level: 6, tasksCompleted: 1 }, time: { date: time.date, completedAt: '2026-10-21T12:00:00Z' }, newAchievements: [] };
     }
     else if (method === 'get' && path === '/world') data = { worldPoints: profile.worldPoints, buildings };
     else if (method === 'post' && /^\/world\/buildings\/.+\/upgrade$/.test(path)) {
