@@ -86,12 +86,12 @@ export default function AvatarContent(props: Props) {
       {!props.avatar && <UiText accessibilityLiveRegion="polite" style={styles.sceneNotice}>{props.loading ? "Opening your wardrobe…" : "Character preview unavailable."}</UiText>}
     </View>
     <ExpandableTray stops={stops} index={trayIndex} onChange={setTrayIndex}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.categoryScroll} contentContainerStyle={styles.tabs} accessibilityLabel="Wardrobe categories">
+      <ScrollView horizontal showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} style={styles.categoryScroll} contentContainerStyle={styles.tabs} accessibilityLabel="Wardrobe categories">
         {WARDROBE_SECTIONS.map(section => <FilterChip key={section.type} label={section.title}
           leading={<MaterialCommunityIcons name={section.icon} size={18} color={section.type === props.selectedType ? ui.colors.onPrimary : ui.colors.secondaryText} accessible={false} />}
           selected={section.type === props.selectedType} onPress={() => props.onType(section.type)} />)}
       </ScrollView>
-      <FlatList key={`wardrobe-${columns}`} style={[styles.list, trayIndex === 0 && styles.hiddenList]} contentContainerStyle={styles.content}
+      <FlatList key={`wardrobe-${columns}`} showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} style={[styles.list, trayIndex === 0 && styles.hiddenList]} contentContainerStyle={styles.content}
         onViewableItemsChanged={onViewableItemsChanged} data={activeCosmetics} numColumns={columns} keyExtractor={cosmetic => String(cosmetic.id)}
         initialNumToRender={2} maxToRenderPerBatch={2} windowSize={3} removeClippedSubviews={false}
         extraData={props.loadingId} columnWrapperStyle={columns > 1 ? styles.grid : undefined}
@@ -126,7 +126,7 @@ export default function AvatarContent(props: Props) {
             <IconUtilityButton icon="close" accessibilityLabel="Close appearance editor" accessibilityState={{ disabled: props.savingAppearance }}
               disabled={props.savingAppearance} hitSlop={8} onPress={props.onCloseAppearance} />
           </View>
-          <ScrollView key={props.confirmDiscardAppearance ? "discard" : "editor"}
+          <ScrollView key={props.confirmDiscardAppearance ? "discard" : "editor"} showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false}
             contentContainerStyle={[styles.modalContent, { paddingBottom: insets.bottom + ui.spacing.lg }]} keyboardShouldPersistTaps="handled">
             {props.confirmDiscardAppearance ? <SurfaceCard framed style={styles.notice}>
               <UiText variant="section" accessibilityRole="alert">Discard appearance changes?</UiText>

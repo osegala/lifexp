@@ -65,7 +65,7 @@ function PreviewAvatar() {
   function equip(cosmetic: Cosmetic) {
     if (!previewAll && !cosmetic.unlocked) return;
     if (mode === "Equipment failure") { setEquipmentError("Could not update that item. Your equipped look has not changed."); return; }
-    if (cosmetic.type === "HAIR") { change({ hairId: String(cosmetic.id) }); return; }
+    if (cosmetic.type === "HAIR") { change({ hairId: cosmetic.equipped ? null : String(cosmetic.id) }); return; }
     setLoadingId(cosmetic.id); setEquipmentError("");
     setTimeout(() => {
       const next = cosmetic.equipped ? null : String(cosmetic.id);

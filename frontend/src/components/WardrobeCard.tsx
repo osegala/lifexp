@@ -16,7 +16,7 @@ export default memo(function WardrobeCard({ cosmetic, width, loading, previewMod
   const claim = cosmetic.claimable && premiumAvailable !== false;
   const upgrade = !cosmetic.unlocked && cosmetic.requiresPremium && !claim && !!onPremium;
   const disabled = !(previewMode || cosmetic.unlocked || claim || upgrade) || loading;
-  const label = cosmetic.equipped ? previewMode ? "Previewing" : cosmetic.type === "HAIR" ? "Selected" : "Unequip"
+  const label = cosmetic.equipped ? previewMode ? "Previewing" : "Unequip"
     : previewMode ? "Preview" : cosmetic.unlocked ? "Equip" : claim ? "Unlock and equip" : upgrade ? "View Premium" : "Locked";
   const detail = cosmetic.equipped ? previewMode ? "Previewing" : "Equipped"
     : !cosmetic.unlocked && !previewMode ? cosmetic.requirementText ?? "Locked · visit Shop"

@@ -65,11 +65,11 @@ export default function AppearanceEditor({
         {hairStyleName(appearance.hairId)}
       </Text>
       <View accessibilityRole="radiogroup" accessibilityLabel="Hair style" style={styles.hairStyles}>
-        {HAIR_STYLE_IDS.map((hairId) => {
+        {[null, ...HAIR_STYLE_IDS].map((hairId) => {
           const selected = appearance.hairId === hairId;
           return (
             <Action
-              key={hairId}
+              key={hairId ?? "none"}
               accessibilityRole="radio"
               accessibilityLabel={`Hair style: ${hairStyleName(hairId)}`}
               accessibilityState={{ checked: selected }}
@@ -132,7 +132,8 @@ export default function AppearanceEditor({
   );
 }
 
-function hairStyleName(hairId: string) {
+function hairStyleName(hairId: string | null) {
+  if (hairId === null) return "None / Bald";
   return hairId.split("/").at(-1)?.replace(/(^|-)([a-z])/g, (_, separator, letter) =>
     `${separator ? " " : ""}${letter.toUpperCase()}`) ?? hairId;
 }

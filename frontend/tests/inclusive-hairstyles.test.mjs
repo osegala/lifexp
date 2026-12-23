@@ -8,6 +8,9 @@ import ts from "typescript";
 
 import * as appearance from "../src/avatar/appearance.ts";
 import { avatarTintMatrix, grayscaleTintMatrix } from "../src/avatar/colorize.ts";
+import * as colorize from "../src/avatar/colorize.ts";
+import * as spriteLayout from "../src/avatar/spriteLayout.ts";
+import { HAIR_COLOR_IDS as serverHairColors, normalizeAppearance as serverAppearance } from "../../backend/functions/update-me/appearance.mjs";
 
 const originals = [
   ["close-waves", "cadad82945dd866a329321cf28284d1785b086e52862d63de2f32d2c892471f1"],
@@ -35,6 +38,49 @@ const registry = load("../src/avatar/assetRegistry.ts", path => path.endsWith(".
 const apply = (matrix, pixel) => [0, 5, 10, 15].map(offset => pixel.reduce(
   (sum, value, index) => sum + value * matrix[offset + index], matrix[offset + 4],
 ));
+
+test("palette refinements preserve every saved color ID, neutral options and reviewed hair/audio bytes", () => {
+  assert.deepEqual(appearance.HAIR_COLORS.map(c => c.id), serverHairColors);
+  assert.equal(new Set(appearance.HAIR_COLORS.map(c => c.color)).size, 20);
+  for (const [id, color] of [["platinum", "#E5DED0"], ["silver", "#B8BDC5"], ["gray", "#73757C"],
+    ["blue", "#356DB2"], ["teal", "#278A85"], ["green", "#4F8B4B"], ["purple", "#7552A3"], ["pink", "#C65D88"], ["deep_red", "#722B38"]]) {
+    assert.equal(appearance.HAIR_COLORS.find(c => c.id === id).color, color);
+  }
+  for (const { path, sha256 } of JSON.parse(read("./fixtures/appearance-audio-assets.json"))) {
+    assert.equal(createHash("sha256").update(readFileSync(new URL(`../${path}`, import.meta.url))).digest("hex"), sha256, path);
+  }
+});
+
+test("every original hair source retains alpha edges and ordered strand shading with every color on both filter paths", () => {
+  const sources = new Set(appearance.HAIR_STYLE_IDS.flatMap(id => registry.getEquippedCharacterSprites([], id, "HAIR")
+    .filter(s => s.tint === "hair").map(s => s.source)));
+  assert.equal(sources.size, 20);
+  for (const source of sources) {
+    const png = PNG.sync.read(readFileSync(new URL(`../src/avatar/${source}`, import.meta.url)));
+    let edge, transparent, shadow, highlight;
+    const light = p => .2126 * p[0] + .7152 * p[1] + .0722 * p[2];
+    for (let i = 0; i < png.data.length; i += 4) {
+      const alpha = png.data[i + 3];
+      if (alpha === 0 && !transparent) transparent = [...png.data.subarray(i, i + 4)].map(v => v / 255);
+      if (alpha > 0 && alpha < 255 && !edge) edge = [...png.data.subarray(i, i + 4)].map(v => v / 255);
+      if (alpha !== 255) continue;
+      const pixel = [...png.data.subarray(i, i + 4)].map(v => v / 255);
+      if (!shadow || light(pixel) < light(shadow)) shadow = pixel;
+      if (!highlight || light(pixel) > light(highlight)) highlight = pixel;
+    }
+    assert.ok(transparent && edge && shadow && highlight, source);
+    assert.ok(light(highlight) > light(shadow), `${source}: source strand contrast`);
+    for (const { color } of appearance.HAIR_COLORS) for (const space of ["sRGB", "linearRGB"]) {
+      const matrix = avatarTintMatrix("hair", color, space);
+      for (const pixel of [transparent, edge, shadow, highlight]) {
+        const tinted = apply(matrix, pixel);
+        assert.equal(tinted[3], pixel[3], `${source} ${color}: exact alpha`);
+        assert.ok(tinted.every(v => v >= 0 && v <= 1), "no clipped highlights or lifted opaque edges");
+      }
+      assert.ok(light(apply(matrix, highlight)) > light(apply(matrix, shadow)), `${source} ${color}: painted shading stays ordered`);
+    }
+  }
+});
 
 test("new hairstyle PNGs are byte-identical imports with full-canvas RGBA and preserved alpha", () => {
   assert.deepEqual(appearance.HAIR_STYLE_IDS.slice(10), originals.map(([slug]) => `avatar-v2/hair/${slug}`));
@@ -95,7 +141,7 @@ test("AvatarRenderer includes every hairstyle on both bodies without changing bo
     : tree?.props ? [tree, ...nodes(tree.props.children)] : [];
   for (const bodyType of ["BOY", "GIRL"]) {
     let baselineBody;
-    for (const hairId of appearance.HAIR_STYLE_IDS) {
+    for (const hairId of [null, ...appearance.HAIR_STYLE_IDS]) {
       const tree = Avatar({ bodyType, hairId, cosmetics: [], hairColorId: "purple" });
       const { sprites, tintColors } = nodes(tree).find(node => node.type === "CharacterSpriteLayers").props;
       const hair = sprites.filter(sprite => sprite.layer.startsWith("hair"));
@@ -106,6 +152,51 @@ test("AvatarRenderer includes every hairstyle on both bodies without changing bo
       baselineBody ??= body;
       assert.deepEqual(body, baselineBody, "a hairstyle must not move or clip the body");
       assert.equal(tintColors.hair, appearance.HAIR_COLORS.find(color => color.id === "purple").color);
+    }
+    for (const cosmetics of [undefined, [{ id: "starlight-hat", type: "HAT", imageUrl: "avatar-v2/hats/starlight-hat" }]]) {
+      const tree = Avatar({ bodyType, hairId: null, cosmetics, hatId: cosmetics?.[0].id, skinColorId: "skin_16" });
+      const { sprites, tintColors } = nodes(tree).find(node => node.type === "CharacterSpriteLayers").props;
+      assert.equal(sprites.filter(sprite => sprite.layer.startsWith("hair")).length, 0, "bald must not restore starter hair");
+      assert.ok(sprites.some(sprite => sprite.region === "head"));
+      assert.equal(tintColors.skin, appearance.SKIN_COLORS.at(-1).color);
+      if (cosmetics) assert.ok(sprites.some(sprite => sprite.layer === "headwear"));
+    }
+    const legacy = nodes(Avatar({ bodyType })).find(node => node.type === "CharacterSpriteLayers").props;
+    assert.ok(legacy.sprites.some(sprite => sprite.layer.startsWith("hair")), "undefined keeps the existing starter preview");
+  }
+});
+
+test("each skin palette change creates a fresh native SVG filter graph for both bodies and equipped cosmetics", () => {
+  const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree?.props ? [tree, ...nodes(tree.props.children)] : [];
+  for (const OS of ["ios", "android"]) {
+    const imports = { "react/jsx-runtime": require("react/jsx-runtime"), react: { useId: () => ":skin-preview:" },
+      "react-native": { Platform: { OS } }, "../avatar/spriteLayout": spriteLayout, "../avatar/colorize": colorize,
+      "react-native-svg": { __esModule: true, default: "Svg", ...Object.fromEntries(
+        ["ClipPath", "Defs", "FeColorMatrix", "FeComposite", "Filter", "G", "Image", "Path", "Rect", "Use"].map(name => [name, name])) } };
+    const Layers = load("../src/components/CharacterSpriteLayers.tsx", id => { assert.ok(id in imports, id); return imports[id]; }).default;
+    for (const bodyType of ["BOY", "GIRL"]) {
+      const cosmetics = [{ id: "forest-tunic", type: "TOP", imageUrl: "forest-tunic.png" },
+        { id: "starlight-hat", type: "HAT", imageUrl: "avatar-v2/hats/starlight-hat" }];
+      const clothing = registry.getEquippedCharacterSprites(cosmetics, "forest-tunic", "TOP");
+      const sprites = [...registry.resolveSpriteSet(`base-body:${bodyType}`, registry.getBaseBodySprites(bodyType, clothing)),
+        ...clothing, ...registry.getEquippedCharacterSprites([], appearance.HAIR_STYLE_IDS[0], "HAIR"),
+        ...registry.getEquippedCharacterSprites(cosmetics, "starlight-hat", "HAT")];
+      const keys = new Set();
+      for (const { color } of appearance.SKIN_COLORS) {
+        const tintColors = { skin: color, hair: "#684735", eyes: "#76503A" };
+        const tree = Layers({ sprites, tintColors });
+        const filter = nodes(tree).find(n => n.type === "Filter" && n.props.id.endsWith("-tint-skin"));
+        assert.deepEqual(nodes(filter).find(n => n.type === "FeColorMatrix").props.values,
+          avatarTintMatrix("skin", color, OS === "android" ? "sRGB" : "linearRGB"));
+        assert.equal(tree.key, Layers({ sprites, tintColors }).key, "unchanged palettes must retain their native graph");
+        keys.add(tree.key);
+        const skinLayers = sprites.flatMap((sprite, index) => sprite.tint === "skin" ? [index] : []);
+        assert.ok(skinLayers.length > 1, "face and other visible body regions share the tint");
+        for (const index of skinLayers) assert.equal(nodes(tree).find(n => n.props.id === `skin-preview-sprite-${Array.from(sprites[index].key, c => c.codePointAt(0).toString(16)).join("-")}-image`).props.filter,
+          "url(#skin-preview-tint-skin)");
+        assert.ok(nodes(tree).some(n => n.type === "Filter" && n.props.id.endsWith("-neutral-details")));
+      }
+      assert.equal(keys.size, 16, "every palette choice replaces stale native filter definitions immediately");
     }
   }
 });
@@ -184,7 +275,68 @@ test("hair neutralization preserves existing grayscale output, eye output, contr
   for (const { color } of appearance.EYE_COLORS) assert.deepEqual(avatarTintMatrix("eyes", color), grayscaleTintMatrix(color));
 });
 
-test("new IDs survive per-user cache reload, logout/cache-clear, and server login normalization", async () => {
+test("iOS linear hair filters match selected swatches instead of lifting blacks and washing out chroma", () => {
+  const linear = v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
+  const encoded = v => v <= .0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - .055;
+  const rendered = (color, gray, space) => apply(avatarTintMatrix("hair", color, space),
+    [gray, gray, gray].map(v => space === "linearRGB" ? linear(v) : v).concat(.37))
+    .map((v, i) => i === 3 || space === "sRGB" ? v : encoded(v));
+  const finalSwatches = new Set();
+  for (const { color } of appearance.HAIR_COLORS) {
+    const rgb = [1, 3, 5].map(offset => Number.parseInt(color.slice(offset, offset + 2), 16));
+    for (const space of ["sRGB", "linearRGB"]) {
+      const white = rendered(color, 1, space);
+      assert.deepEqual(white.slice(0, 3).map(v => Math.round(v * 255)), rgb, `${color} ${space}: no gamma lift`);
+      assert.equal(white[3], .37);
+      let previous = [-1, -1, -1];
+      for (const gray of [0, .1, .25, .5, .75, 1]) {
+        const pixel = rendered(color, gray, space);
+        assert.equal(pixel[3], .37);
+        pixel.slice(0, 3).forEach((v, i) => { assert.ok(v > previous[i] && v >= 0 && v <= 1); });
+        previous = pixel;
+      }
+    }
+    finalSwatches.add(rendered(color, .75, "linearRGB").slice(0, 3).map(v => Math.round(v * 255)).join(","));
+  }
+  assert.equal(finalSwatches.size, 20, "every saved palette choice remains visually distinct");
+  const black = rendered(appearance.HAIR_COLORS.find(c => c.id === "black").color, .8, "linearRGB");
+  assert.ok(black[0] > black[1] && black[1] > black[2], "black retains subtle warm highlights");
+  assert.ok(black[0] * 255 < 28, "black cannot become the old lifted gray-brown");
+});
+
+test("source-calibrated hair shading retains a bounded monotonic ramp, alpha and every original sprite", () => {
+  const profiles = JSON.parse(read("./fixtures/hair-source-profiles.json")).sources;
+  assert.equal(profiles.length, 20);
+  const clamp = v => Math.max(0, Math.min(1, v));
+  for (const profile of profiles) {
+    const bytes = readFileSync(new URL(`../src/avatar/${profile.source}`, import.meta.url));
+    assert.equal(createHash("sha256").update(bytes).digest("hex"), profile.sha256, "source calibration cannot silently outlive an image change");
+    const style = `avatar-v2/hair/${profile.style}`;
+    for (const space of ["sRGB", "linearRGB"]) {
+      const pivot = profile[space === "sRGB" ? "sRGBPivot" : "linearRGBPivot"];
+      const matrices = colorize.hairShadingMatrices(style, space);
+      assert.ok(pivot > 0 && pivot < 1);
+      assert.ok(Math.abs(matrices.shadow[0] - .2126 / pivot) < 1e-9);
+      for (const { color } of appearance.HAIR_COLORS) {
+        let previous = [-1, -1, -1];
+        for (const light of [0, pivot / 2, pivot, (pivot + 1) / 2, 1]) {
+          const pixel = [light, light, light, .37];
+          const low = apply(matrices.shadow, pixel).map(clamp), high = apply(matrices.highlight, pixel).map(clamp);
+          const shaded = low.map((v,i)=>v*.72+high[i]*.28);
+          const result = apply(avatarTintMatrix("hair", color, space), shaded);
+          assert.ok(Math.abs(result[3] - .37) < 1e-12, "translucent strand edges retain their alpha");
+          result.slice(0,3).forEach((v,i) => assert.ok(v > previous[i] && v >= 0 && v <= 1, "shadows/highlights never flatten or clip"));
+          previous = result;
+          if (light === pivot) assert.ok(Math.abs(shaded[0] - .72) < 1e-12);
+        }
+      }
+      assert.deepEqual(matrices.shadow.slice(15), [0,0,0,1,0]);
+      assert.deepEqual(matrices.highlight.slice(15), [0,0,0,1,0]);
+    }
+  }
+});
+
+test("all skin tones, hair IDs and bald survive per-user cache reload, logout/cache-clear and server login normalization", async () => {
   const store = new Map();
   const storage = {
     getItemAsync: async key => store.get(key) ?? null,
@@ -194,15 +346,89 @@ test("new IDs survive per-user cache reload, logout/cache-clear, and server logi
   const reload = () => load("../src/avatar/localAppearance.ts", id => ({
     "expo-secure-store": storage, "react-native": { Platform: { OS: "ios" } }, "./appearance": appearance,
   })[id]);
-  for (const hairId of appearance.HAIR_STYLE_IDS) {
-    const saved = { ...appearance.DEFAULT_APPEARANCE, bodyType: "GIRL", hairId };
-    await reload().setLocalAppearance("alice", saved);
-    assert.deepEqual(await reload().getLocalAppearance("alice"), saved);
-    assert.deepEqual(await reload().getLocalAppearance("bob"), appearance.DEFAULT_APPEARANCE);
-    await reload().clearLocalAppearance("alice");
-    const restored = await appearance.loadPreferredAppearance(async () => saved,
-      () => reload().getLocalAppearance("alice"), value => reload().setLocalAppearance("alice", value));
-    assert.deepEqual(restored, saved);
-    assert.deepEqual(await reload().getLocalAppearance("alice"), saved);
+  for (const [index, hairId] of [null, ...appearance.HAIR_STYLE_IDS].entries()) {
+    for (const { id: hairColorId } of appearance.HAIR_COLORS) {
+      const saved = { ...appearance.DEFAULT_APPEARANCE, bodyType: "GIRL", hairId, hairColorId,
+        skinColorId: appearance.SKIN_COLORS[index % appearance.SKIN_COLORS.length].id };
+      assert.deepEqual(serverAppearance(saved), saved, "server retains saved style/color rather than substituting a default");
+      await reload().setLocalAppearance("alice", saved);
+      assert.deepEqual(await reload().getLocalAppearance("alice"), saved);
+      assert.deepEqual(await reload().getLocalAppearance("bob"), appearance.DEFAULT_APPEARANCE);
+      await reload().clearLocalAppearance("alice");
+      const restored = await appearance.loadPreferredAppearance(async () => saved,
+        () => reload().getLocalAppearance("alice"), value => reload().setLocalAppearance("alice", value));
+      assert.deepEqual(restored, saved);
+      assert.deepEqual(await reload().getLocalAppearance("alice"), saved);
+    }
   }
+});
+
+test("rapid style changes never retarget an existing body/eye SVG reference to a different source or frame", () => {
+  const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree?.props ? [tree, ...nodes(tree.props.children)] : [];
+  const imports = { "react/jsx-runtime": require("react/jsx-runtime"), react: { useId: () => ":switching:" },
+    "react-native": { Platform: { OS: "ios" } }, "../avatar/spriteLayout": spriteLayout, "../avatar/colorize": colorize,
+    "react-native-svg": { __esModule: true, default: "Svg", ...Object.fromEntries(
+      ["ClipPath", "Defs", "FeColorMatrix", "FeComposite", "Filter", "G", "Image", "Path", "Rect", "Use"].map(name => [name, name])) } };
+  const Layers = load("../src/components/CharacterSpriteLayers.tsx", id => imports[id]).default;
+  for (const bodyType of ["BOY", "GIRL"]) {
+    const body = registry.resolveSpriteSet(`base-body:${bodyType}`, registry.getBaseBodySprites(bodyType, []));
+    const referenceSources = new Map(), graphKeys = new Map();
+    for (const hairId of [null, ...appearance.HAIR_STYLE_IDS, ...appearance.HAIR_STYLE_IDS.toReversed(), null]) {
+      const hair = registry.getEquippedCharacterSprites([], hairId, "HAIR");
+      // Reproduce insertion before the face/eyes, rather than only appending hair.
+      const sprites = [...hair.filter(s => s.layer === "hairBack"), ...body, ...hair.filter(s => s.layer !== "hairBack")];
+      const props = { sprites, tintColors: { skin: "#c78c60", hair: "#684735", eyes: "#76503A" } };
+      const tree = Layers(props), all = nodes(tree), ids = all.filter(n => n.props.id).map(n => n.props.id);
+      assert.equal(new Set(ids).size, ids.length, "definitions must be unique");
+      assert.equal(tree.key, Layers(props).key, "normal rerenders retain the native graph");
+      for (const definition of all.filter(n => n.props.id?.endsWith("-image"))) {
+        const images = nodes(definition).filter(n => n.type === "Image").map(n => n.props);
+        if (referenceSources.has(definition.props.id)) assert.deepEqual(images, referenceSources.get(definition.props.id));
+        referenceSources.set(definition.props.id, images);
+      }
+      for (const use of all.filter(n => n.type === "Use")) assert.ok(ids.includes(use.props.href.slice(1)));
+      if (graphKeys.has(hairId)) assert.equal(tree.key, graphKeys.get(hairId));
+      graphKeys.set(hairId, tree.key);
+    }
+    assert.equal(new Set(graphKeys.values()).size, 21, "every different style replaces the complete native graph");
+  }
+});
+
+test("every hairstyle/color/hat combination composes on both bodies with skin, outfit and background coverage", () => {
+  const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree?.props ? [tree, ...nodes(tree.props.children)] : [];
+  let instance = 0;
+  const svg = { __esModule: true, default: "Svg", ...Object.fromEntries(
+    ["ClipPath", "Defs", "FeColorMatrix", "FeComposite", "Filter", "G", "Image", "Path", "Rect", "Use"].map(n => [n, n])) };
+  const Layers = load("../src/components/CharacterSpriteLayers.tsx", id => ({ "react/jsx-runtime": require("react/jsx-runtime"),
+    react: { useId: () => `:matrix-${++instance}:` }, "react-native": { Platform: { OS: "ios" } },
+    "react-native-svg": svg, "../avatar/spriteLayout": spriteLayout, "../avatar/colorize": colorize }[id])).default;
+  const Avatar = load("../src/components/AvatarRenderer.tsx", id => ({ "react/jsx-runtime": require("react/jsx-runtime"),
+    "react-native": { View: "View", Text: "Text", Image: "Image", StyleSheet: { create: x => x } },
+    "../avatar/assetRegistry": registry, "../avatar/cosmeticCatalog": load("../src/avatar/cosmeticCatalog.ts", require),
+    "../avatar/appearance": appearance, "../theme/theme": load("../src/theme/theme.ts", require),
+    "./CharacterSpriteLayers": { __esModule: true, default: "Layers" } }[id])).default;
+  const hats = registry.getCosmeticAssetIds("head"), backgrounds = registry.getCosmeticAssetIds("scene");
+  assert.ok(hats.length && backgrounds.length);
+  const visited = { skin: new Set(), hair: new Set(), eyes: new Set(), backgrounds: new Set() };
+  let run = 0;
+  for (const bodyType of ["BOY", "GIRL"]) for (const hairId of [null, ...appearance.HAIR_STYLE_IDS]) for (const hatId of [null, ...hats]) for (const hair of appearance.HAIR_COLORS) {
+    const skin = appearance.SKIN_COLORS[run % appearance.SKIN_COLORS.length];
+    const eyes = appearance.EYE_COLORS[run % appearance.EYE_COLORS.length];
+    const backgroundId = backgrounds[run++ % backgrounds.length];
+    const cosmetics = [{ id: backgroundId, type: "BACKGROUND", imageUrl: backgroundId },
+      { id: "forest-tunic", type: "TOP", imageUrl: run % 2 ? "forest-tunic.png" : "avatar-v2/dresses/forest-ranger" },
+      ...(hatId ? [{ id: hatId, type: "HAT", imageUrl: hatId }] : [])];
+    const tree = Avatar({ bodyType, hairId, hatId, backgroundId, topId: "forest-tunic", cosmetics, skinColorId: skin.id, hairColorId: hair.id, eyeColorId: eyes.id });
+    assert.ok(nodes(tree).some(n => n.type === "Image" && n.props.source === registry.getEquippedSceneSource(cosmetics, backgroundId, "BACKGROUND")));
+    const props = nodes(tree).find(n => n.type === "Layers").props, before = JSON.stringify(props.sprites);
+    assert.equal(props.tintColors.hair, hair.color);
+    const graph = nodes(Layers(props)), ids = graph.filter(n => n.props.id).map(n => n.props.id);
+    assert.equal(new Set(ids).size, ids.length);
+    for (const node of graph.filter(n => n.type === "Use")) assert.ok(ids.includes(node.props.href.slice(1)));
+    assert.equal(JSON.stringify(props.sprites), before, "rendering never mutates shared frame/transform metadata");
+    for (const node of graph.filter(n => n.type === "FeColorMatrix")) assert.ok(node.props.values.every(Number.isFinite));
+    visited.skin.add(skin.id); visited.hair.add(hair.id); visited.eyes.add(eyes.id); visited.backgrounds.add(backgroundId);
+  }
+  assert.equal(visited.skin.size, appearance.SKIN_COLORS.length); assert.equal(visited.hair.size, appearance.HAIR_COLORS.length);
+  assert.equal(visited.eyes.size, appearance.EYE_COLORS.length); assert.equal(visited.backgrounds.size, backgrounds.length);
 });
