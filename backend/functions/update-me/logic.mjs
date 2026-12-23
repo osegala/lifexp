@@ -40,6 +40,12 @@ const APPEARANCE_ERROR_CODES = {
     eyeColorId: "INVALID_EYE_COLOR"
 };
 
+export function normalizeDisplayName(value) {
+    if (typeof value !== "string" || /[^\p{L}\p{M}\p{N}\p{Zs}.'’\-]/u.test(value)) return null;
+    const name = value.normalize("NFC").trim().replace(/\p{Zs}+/gu, " ");
+    return name.length >= 1 && name.length <= 100 && /^[\p{L}\p{N}]/u.test(name) ? name : null;
+}
+
 export function validateProfilePatch(body, appearanceValues = {}) {
     if (!body || typeof body !== "object" || Array.isArray(body)) {
         throw new ProfilePatchError("VALIDATION_ERROR", "Request body must be a JSON object.");
@@ -62,10 +68,11 @@ export function validateProfilePatch(body, appearanceValues = {}) {
         patch.onboardingCompleted = body.onboardingCompleted;
     }
     if (Object.hasOwn(body, "displayName")) {
-        if (typeof body.displayName !== "string" || !body.displayName.trim() || body.displayName.trim().length > 100) {
-            throw new ProfilePatchError("INVALID_DISPLAY_NAME", "displayName must be between 1 and 100 characters.");
+        const name = normalizeDisplayName(body.displayName);
+        if (!name) {
+            throw new ProfilePatchError("INVALID_DISPLAY_NAME", "Use 1–100 characters: letters, numbers, spaces, apostrophes, periods or hyphens.");
         }
-        patch.displayName = body.displayName.trim();
+        patch.displayName = name;
     }
     if (Object.hasOwn(body, "timeZone")) {
         const timeZone = normalizeTimeZone(body.timeZone);
@@ -76,7 +83,8 @@ export function validateProfilePatch(body, appearanceValues = {}) {
     }
     for (const field of appearanceFields) {
         if (!Object.hasOwn(body, field)) continue;
-        if (typeof body[field] !== "string" || !appearanceValues[field].includes(body[field])) {
+        if (!appearanceValues[field].includes(body[field])
+            || (typeof body[field] !== "string" && !(field === "hairId" && body[field] === null))) {
             throw new ProfilePatchError(
                 APPEARANCE_ERROR_CODES[field] ?? "VALIDATION_ERROR",
                 `${field} is not a supported appearance value.`

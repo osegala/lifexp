@@ -4,7 +4,7 @@ import { ProfilePatchError, validateProfilePatch } from "./logic.mjs";
 import {
     APPEARANCE_VALUES,
     normalizeAppearance
-} from "/opt/nodejs/appearance.mjs";
+} from "./appearance.mjs";
 import {
     authSubject,
     badRequest,
@@ -46,7 +46,7 @@ export const handler = async (event) => {
         const assignments = ["#updatedAt = :updatedAt"];
         for (const [field, value] of Object.entries(patch)) {
             names[`#${field}`] = field;
-            values[`:${field}`] = typeof value === "boolean" ? { BOOL: value } : { S: value };
+            values[`:${field}`] = value === null ? { NULL: true } : typeof value === "boolean" ? { BOOL: value } : { S: value };
             assignments.push(`#${field} = :${field}`);
         }
         const request = {

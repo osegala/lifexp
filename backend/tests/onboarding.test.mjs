@@ -5,10 +5,10 @@ import * as crypto from "node:crypto";
 import * as profileLogic from "../functions/update-me/logic.mjs";
 import { profilePutRequest } from "../functions/create-profile/logic.mjs";
 import * as http from "../layers/api-shared/nodejs/http.mjs";
-import * as appearance from "../layers/api-shared/nodejs/appearance.mjs";
+import * as appearance from "../functions/update-me/appearance.mjs";
 import * as leveling from "../layers/api-shared/nodejs/leveling.mjs";
 import * as tasks from "../layers/api-shared/nodejs/task-input.mjs";
-import * as rewards from "../layers/api-shared/nodejs/task-rewards.mjs";
+import * as rewards from "../functions/get-tasks/task-rewards.mjs";
 import * as dates from "../layers/api-shared/nodejs/dates.mjs";
 
 function fixture() {
@@ -35,9 +35,9 @@ function fixture() {
   }
   const sdk = { DynamoDBClient, GetItemCommand, PutItemCommand, UpdateItemCommand };
   const imports = { "node:crypto": crypto, "@aws-sdk/client-dynamodb": sdk,
-    "./logic.mjs": profileLogic, "/opt/nodejs/http.mjs": http, "/opt/nodejs/appearance.mjs": appearance,
+    "./logic.mjs": profileLogic, "/opt/nodejs/http.mjs": http, "./appearance.mjs": appearance,
     "/opt/nodejs/leveling.mjs": leveling, "/opt/nodejs/task-input.mjs": tasks,
-    "/opt/nodejs/task-rewards.mjs": rewards, "/opt/nodejs/dates.mjs": dates, "/opt/nodejs/notification-wakeup.mjs": {} };
+    "./task-rewards.mjs": rewards, "/opt/nodejs/dates.mjs": dates, "/opt/nodejs/notification-wakeup.mjs": {} };
   const handlers = Object.fromEntries(["get-me", "update-me", "create-task"].map(name => {
     const source = readFileSync(new URL(`../functions/${name}/index.mjs`, import.meta.url), "utf8")
       .replace(/import\s*\{([^}]+)\}\s*from\s*"([^"]+)";/g, (_, members, path) => `const {${members.replace(/\bas\b/g, ":")}} = imports[${JSON.stringify(path)}];`)
@@ -84,6 +84,28 @@ test("real PATCH me persists a DynamoDB BOOL and GET reflects completion while r
   }
   f.addUser("legacy", true);
   assert.equal((await f.call("update-me", { displayName: "Hero" }, "legacy")).data.onboardingCompleted, true);
+});
+
+test("actual profile handlers persist every skin tone and explicit bald NULL without touching rewards or equipment", async () => {
+  const f = fixture(); f.addUser("new"); f.addUser("other");
+  const profile = f.items.get("USER#new/PROFILE");
+  const original = structuredClone(profile), other = structuredClone(f.items.get("USER#other/PROFILE"));
+  for (const skinColorId of appearance.SKIN_COLOR_IDS) {
+    const result = await f.call("update-me", { skinColorId, hairId: null });
+    assert.equal(result.status, 200); assert.equal(result.data.hairId, null); assert.equal(result.data.skinColorId, skinColorId);
+    assert.deepEqual(f.writes.at(-1).ExpressionAttributeValues[":hairId"], { NULL: true });
+    const read = await f.call("get-me", undefined);
+    assert.equal(read.data.hairId, null); assert.equal(read.data.skinColorId, skinColorId);
+    assert.equal((await f.call("update-me", { hairId: appearance.HAIR_IDS[0] })).data.hairId, appearance.HAIR_IDS[0]);
+  }
+  for (const field of ["xp", "coins", "level", "worldPoints", "tasksCompleted", "premium", "entitlement", "timeZone"]) {
+    assert.deepEqual(profile[field], original[field], field);
+  }
+  assert.deepEqual(f.items.get("USER#other/PROFILE"), other);
+  assert.ok(f.writes.every(write => write.Key.PK.S === "USER#new" && write.Key.SK.S === "PROFILE"));
+  for (const field of ["skinColorId", "hairColorId", "eyeColorId", "bodyType"]) {
+    assert.equal((await f.call("update-me", { [field]: null })).status, 400);
+  }
 });
 
 test("onboarding patch accepts booleans only and never admits arbitrary profile mutations", async () => {
