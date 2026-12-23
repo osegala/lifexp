@@ -72,8 +72,8 @@ export function Onboarding({ userId }: { userId: string | number }) {
   useEffect(() => { void load(); return cancelLoad; }, [load, cancelLoad]);
 
   const loadTasks = useCallback(async () => {
-    try { const response = await api.get<TasksResponse>(apiRoutes.tasks, { timeout: 15_000 }); setTasks(response.data); setTaskLoadError(""); }
-    catch { setTaskLoadError("Could not load your saved schedule. Retry, or skip tasks for now."); }
+    try { const response = await api.get<TasksResponse>(apiRoutes.tasks, { params: { includeCapabilities: true }, timeout: 15_000 }); setTasks(response.data); setTaskLoadError(""); }
+    catch { setTasks(null); setTaskLoadError("Could not load your saved schedule. Retry, or skip tasks for now."); }
   }, []);
   useEffect(() => {
     if (loaded && progress.step === 2) { setResumeTask(!!progressRef.current.pendingTask); void loadTasks(); }
@@ -104,7 +104,7 @@ export function Onboarding({ userId }: { userId: string | number }) {
     });
   }
   const createTask = (input: TaskInput, savedTaskId?: string) => saveStarterTask(
-    progressRef.current, input, savedTaskId, saveTask, persist,
+    progressRef.current, input, savedTaskId, (value, id, key) => saveTask(value, id, key, tasks?.capabilities), persist,
     () => `setup-${Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, "0")).join("")}`,
   );
   const count = progress.taskIds.length;
@@ -138,7 +138,7 @@ export function Onboarding({ userId }: { userId: string | number }) {
           <Action title="Retry interrupted task" disabled={locked} onPress={() => void run(async () => {
             await createTask(progress.pendingTask!.input); setResumeTask(false);
           })} />
-        </> : tasks ? <TaskEditor tone="parchment" time={tasks.time} disabled={busy} suggestions={STARTER_SUGGESTIONS}
+        </> : tasks ? <TaskEditor tone="parchment" time={tasks.time} capabilities={tasks.capabilities} disabled={busy} suggestions={STARTER_SUGGESTIONS}
           onBusyChange={setTaskBusy} onSave={createTask} /> : !taskLoadError && <ActivityIndicator accessibilityLabel="Loading task schedule" color={ui.colors.primary} />}
         <Text style={styles.hint}>Only saved tasks are kept. You can always add more in Tasks.</Text>
         <Action title={count ? "Continue to reminders" : "Skip tasks for now"} disabled={locked} onPress={() => void go(3)} />

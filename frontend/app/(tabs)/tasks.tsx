@@ -44,6 +44,8 @@ export default function TasksScreen() {
   const [completionError, setCompletionError] = useState("");
   const [loadError, setLoadError] = useState("");
   const [reminderNotice, setReminderNotice] = useState("");
+  // Cached tasks can be displayed before refresh, but cannot establish write support.
+  const [capabilities, setCapabilities] = useState<TasksResponse["capabilities"]>();
   const loadVersion = useRef(0);
   const calendarMonth = mode === "Calendar" ? month || data?.time.date || "" : data?.time.date || "";
   const range = calendarMonth ? monthWindow(calendarMonth) : { from: "", to: "" };
@@ -63,10 +65,13 @@ export default function TasksScreen() {
     try {
       setLoading(!playerCache.peek(userId, "tasks"));
       const data = await playerCache.refresh(userId, "tasks", async () =>
-        (await api.get<TasksResponse>(apiRoutes.tasks, { expectedUserId: String(userId) } as AxiosRequestConfig)).data);
-      if (current()) { setData(data); setLoadError(""); }
+        (await api.get<TasksResponse>(apiRoutes.tasks, { params: { includeCapabilities: true }, expectedUserId: String(userId) } as AxiosRequestConfig)).data);
+      if (current()) { setData(data); setCapabilities(data.capabilities); setLoadError(""); }
     } catch (error) {
-      if (current() && !(error instanceof SupersededCacheRead)) setLoadError(apiError(error, "Could not refresh tasks. Showing the last saved schedule.").message);
+      if (current() && !(error instanceof SupersededCacheRead)) {
+        setCapabilities(undefined);
+        setLoadError(apiError(error, "Could not refresh tasks. Showing the last saved schedule.").message);
+      }
     } finally {
       await hydration;
       if (current()) setLoading(false);
@@ -79,7 +84,7 @@ export default function TasksScreen() {
     // Server dates remain authoritative across midnight, timezone changes and app resume.
     const timer = setInterval(() => { if (AppState.currentState === "active") void loadTasks(); }, 60_000);
     const subscription = AppState.addEventListener("change", state => { if (state === "active") void loadTasks(); });
-    return () => { setCalendarFocused(false); clearInterval(timer); subscription.remove(); loadVersion.current++; };
+    return () => { setCalendarFocused(false); setCapabilities(undefined); clearInterval(timer); subscription.remove(); loadVersion.current++; };
   }, [loadTasks]));
 
   async function createTask(input: TaskInput, savedTaskId?: string) {
@@ -88,7 +93,7 @@ export default function TasksScreen() {
       setBusy("create");
       playerCache.invalidate(userId, ["tasks", "goals"]);
       const current = playerCache.accountCurrent(userId);
-      const taskId = await saveTask(input, savedTaskId);
+      const taskId = await saveTask(input, savedTaskId, undefined, capabilities);
       if (!current()) return;
       playerCache.invalidate(userId, ["tasks", "goals"]);
       calendar.invalidate();
@@ -106,7 +111,7 @@ export default function TasksScreen() {
       setBusy(task.taskId);
       playerCache.invalidate(userId, ["tasks", "goals"]);
       const current = playerCache.accountCurrent(userId);
-      await saveTask(input, task.taskId);
+      await saveTask(input, task.taskId, undefined, capabilities);
       if (!current()) return;
       playerCache.invalidate(userId, ["tasks", "goals"]);
       calendar.invalidate();
@@ -209,8 +214,8 @@ export default function TasksScreen() {
     onView={option => { setView(option); setEditing(null); }} onRetry={() => void loadTasks()}
     onComplete={(task, occurrence) => void completeTask(task, occurrence)} onEdit={task => setEditing(task.taskId)}
     onArchive={task => void archiveTask(task)}
-    renderCreateEditor={creationModal => <TaskEditor tone="parchment" creationModal={creationModal} time={data?.time}
+    renderCreateEditor={creationModal => <TaskEditor tone="parchment" creationModal={creationModal} time={data?.time} capabilities={capabilities}
       disabled={busy !== null || !data} onSave={createTask} onReminderNotice={setReminderNotice} />}
-    renderEditor={task => <TaskEditor tone="parchment" task={task} time={data?.time} disabled={busy !== null}
+    renderEditor={task => <TaskEditor tone="parchment" task={task} time={data?.time} capabilities={capabilities} disabled={busy !== null}
       onSave={input => editTask(task, input)} onCancel={() => setEditing(null)} onReminderNotice={setReminderNotice} />} />;
 }

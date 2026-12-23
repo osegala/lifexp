@@ -49,6 +49,7 @@ export type Task = {
 };
 
 export type TasksResponse = {
+  capabilities?: { recurringEndDates?: boolean };
   time: { timeZone: string; date: string; weekday: string };
   summary: {
     total: number;

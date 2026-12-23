@@ -34,7 +34,7 @@ export function usableResource(key: Resource, value: unknown): boolean {
     && numbers(value.summary, ["total", "active", "scheduledToday", "dueToday", "completedToday"])
     && Array.isArray(value.tasks) && value.tasks.every(task => record(task)
       && ["taskId", "title", "taskSize", "repeatType"].every(k => typeof task[k] === "string")
-      && ["description", "dueTime", "startDate", "nextScheduledDate"].every(k => task[k] === undefined || id(task[k]))
+      && ["description", "dueTime", "startDate", "endDate", "nextScheduledDate"].every(k => task[k] === undefined || id(task[k]))
       && Array.isArray(task.repeatDays) && task.repeatDays.every(day => typeof day === "string")
       && ["active", "archived", "completed", "completedToday", "isScheduledToday", "isDueToday"].every(k => typeof task[k] === "boolean")
       && numbers(task, ["currentStreak", "bestStreak", "xpReward", "coinReward"]));

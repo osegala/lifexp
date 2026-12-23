@@ -108,11 +108,11 @@ test("month grid exposes 42 date labels, selected/unknown states and touch-frien
   assert.ok(nodes(tree).some(node => Array.isArray(node.props.style) && node.props.style[0]?.minWidth === 308));
 });
 
-test("prepared independent date semantics reject invalid ordering while all new writes remain off", () => {
+test("prepared independent date semantics reject invalid ordering while unsupported writes remain off", () => {
   const valid = { startDate: time.date, dueDate: "2026-12-04", recurrenceEndDate: "2026-12-05" };
   assert.equal(dates.validateTaskDates(valid, true), null); assert.equal(dates.validateTaskDates({ startDate: null, dueDate: null, recurrenceEndDate: null }, false), null);
   for (const value of [{ ...valid, dueDate: "2026-12-02" }, { ...valid, recurrenceEndDate: time.date }, { ...valid, startDate: "2026-02-30" }]) assert.ok(dates.validateTaskDates(value, true));
-  assert.match(dates.validateTaskDates(valid, false), /Only repeating/); assert.equal(scheduling.recurringEndDatesEnabled, false);
+  assert.match(dates.validateTaskDates(valid, false), /Only repeating/); assert.equal(scheduling.recurringEndDatesEnabled(), false);
 });
 
 test("hook reuses window reads, fails closed, supersedes stale accounts and refreshes on resume", async t => {

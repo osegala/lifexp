@@ -1,4 +1,4 @@
-import type { Task, TaskSize } from "../types";
+import type { Task, TaskSize, TasksResponse } from "../types";
 
 export const WEEKDAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
 export const DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -12,9 +12,12 @@ export const TASK_SIZE_OPTIONS: { value: TaskSize; label: string; xp: number }[]
 export type TaskView = "Today" | "Upcoming" | "All";
 export type TaskInput = Pick<Task, "title" | "description" | "taskSize" | "repeatType" | "repeatDays" | "startDate" | "endDate" | "dueTime">;
 
-// Phase 3 explicitly advertises newScheduleWrites=false. A build variant is not
-// proof that the deployed writers AND notification worker can enforce bounds.
-export const recurringEndDatesEnabled = false;
+// Build 37 release profiles explicitly forbid writes. A development client also
+// needs an affirmative response from a backend with compatible writers and reminders.
+export function recurringEndDatesEnabled(capabilities?: TasksResponse["capabilities"]) {
+  return (process.env.EXPO_PUBLIC_APP_ENV?.trim() || "dev") === "dev" && !process.env.EXPO_PUBLIC_AD_BUILD_VARIANT
+    && capabilities?.recurringEndDates === true;
+}
 
 export function recurrenceLabel(task: Pick<Task, "repeatType" | "repeatDays" | "startDate" | "endDate">) {
   if (task.repeatType === "NONE") return "Does not repeat";
