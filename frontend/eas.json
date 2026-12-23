@@ -45,11 +45,104 @@
         "EXPO_PUBLIC_API_URL": "https://ifzeath0p5.execute-api.us-east-2.amazonaws.com",
         "EXPO_PUBLIC_COGNITO_USER_POOL_ID": "us-east-2_oYWYSCv0W",
         "EXPO_PUBLIC_COGNITO_CLIENT_ID": "6pnoum6ishq8fcp4cn09jjj68m",
-        "EXPO_PUBLIC_BILLING_ENABLED": "true"
+        "EXPO_PUBLIC_BILLING_ENABLED": "true",
+        "EXPO_PUBLIC_ADMOB_IOS_APP_ID": "ca-app-pub-9453537141674066~3106904787",
+        "EXPO_PUBLIC_ADMOB_ANDROID_APP_ID": "ca-app-pub-9453537141674066~9229460005",
+        "EXPO_PUBLIC_ADMOB_IOS_HOME_BANNER_UNIT_ID": "ca-app-pub-9453537141674066/2911463660",
+        "EXPO_PUBLIC_ADMOB_IOS_SHOP_BANNER_UNIT_ID": "ca-app-pub-9453537141674066/1079507249",
+        "EXPO_PUBLIC_ADMOB_IOS_REWARDED_UNIT_ID": "ca-app-pub-9453537141674066/3668257544",
+        "EXPO_PUBLIC_ADMOB_ANDROID_HOME_BANNER_UNIT_ID": "disabled",
+        "EXPO_PUBLIC_ADMOB_ANDROID_SHOP_BANNER_UNIT_ID": "disabled",
+        "EXPO_PUBLIC_ADMOB_ANDROID_REWARDED_UNIT_ID": "disabled",
+        "EXPO_PUBLIC_AD_BUILD_VARIANT": "production",
+        "EXPO_PUBLIC_ADS_MODE": "banners",
+        "EXPO_PUBLIC_LIVE_ADS_ENABLED": "true",
+        "EXPO_PUBLIC_ADS_DIAGNOSTICS_ENABLED": "false",
+        "EXPO_PUBLIC_ADMOB_TEST_DEVICE_IDS": "disabled",
+        "EXPO_NO_DOTENV": "1",
+        "EXPO_PUBLIC_REWARDED_ADS_ENABLED": "true"
+      },
+      "distribution": "store",
+      "developmentClient": false,
+      "ios": {
+        "simulator": false,
+        "buildConfiguration": "Release"
+      }
+    },
+    "testflight-ads": {
+      "autoIncrement": true,
+      "environment": "production",
+      "env": {
+        "EXPO_PUBLIC_APP_ENV": "prod",
+        "EXPO_PUBLIC_AWS_REGION": "us-east-2",
+        "EXPO_PUBLIC_API_URL": "https://ifzeath0p5.execute-api.us-east-2.amazonaws.com",
+        "EXPO_PUBLIC_COGNITO_USER_POOL_ID": "us-east-2_oYWYSCv0W",
+        "EXPO_PUBLIC_COGNITO_CLIENT_ID": "6pnoum6ishq8fcp4cn09jjj68m",
+        "EXPO_PUBLIC_BILLING_ENABLED": "true",
+        "EXPO_PUBLIC_ADMOB_IOS_APP_ID": "ca-app-pub-9453537141674066~3106904787",
+        "EXPO_PUBLIC_ADMOB_ANDROID_APP_ID": "ca-app-pub-9453537141674066~9229460005",
+        "EXPO_PUBLIC_ADMOB_IOS_HOME_BANNER_UNIT_ID": "ca-app-pub-3940256099942544/2435281174",
+        "EXPO_PUBLIC_ADMOB_IOS_SHOP_BANNER_UNIT_ID": "ca-app-pub-3940256099942544/2435281174",
+        "EXPO_PUBLIC_ADMOB_IOS_REWARDED_UNIT_ID": "ca-app-pub-3940256099942544/1712485313",
+        "EXPO_PUBLIC_ADMOB_ANDROID_HOME_BANNER_UNIT_ID": "disabled",
+        "EXPO_PUBLIC_ADMOB_ANDROID_SHOP_BANNER_UNIT_ID": "disabled",
+        "EXPO_PUBLIC_ADMOB_ANDROID_REWARDED_UNIT_ID": "disabled",
+        "EXPO_PUBLIC_AD_BUILD_VARIANT": "testflight-ads",
+        "EXPO_PUBLIC_ADS_MODE": "demo",
+        "EXPO_PUBLIC_LIVE_ADS_ENABLED": "false",
+        "EXPO_PUBLIC_ADS_DIAGNOSTICS_ENABLED": "true",
+        "EXPO_PUBLIC_ADMOB_TEST_DEVICE_IDS": "disabled",
+        "EXPO_NO_DOTENV": "1"
+      },
+      "distribution": "store",
+      "developmentClient": false,
+      "ios": {
+        "simulator": false,
+        "buildConfiguration": "Release"
+      }
+    },
+    "reward-qualification": {
+      "autoIncrement": true,
+      "environment": "production",
+      "env": {
+        "EXPO_PUBLIC_APP_ENV": "prod",
+        "EXPO_PUBLIC_AWS_REGION": "us-east-2",
+        "EXPO_PUBLIC_API_URL": "https://ifzeath0p5.execute-api.us-east-2.amazonaws.com",
+        "EXPO_PUBLIC_COGNITO_USER_POOL_ID": "us-east-2_oYWYSCv0W",
+        "EXPO_PUBLIC_COGNITO_CLIENT_ID": "6pnoum6ishq8fcp4cn09jjj68m",
+        "EXPO_PUBLIC_BILLING_ENABLED": "true",
+        "EXPO_PUBLIC_ADMOB_IOS_APP_ID": "ca-app-pub-9453537141674066~3106904787",
+        "EXPO_PUBLIC_ADMOB_ANDROID_APP_ID": "ca-app-pub-9453537141674066~9229460005",
+        "EXPO_PUBLIC_ADMOB_IOS_HOME_BANNER_UNIT_ID": "disabled",
+        "EXPO_PUBLIC_ADMOB_IOS_SHOP_BANNER_UNIT_ID": "disabled",
+        "EXPO_PUBLIC_ADMOB_IOS_REWARDED_UNIT_ID": "ca-app-pub-9453537141674066/3668257544",
+        "EXPO_PUBLIC_ADMOB_ANDROID_HOME_BANNER_UNIT_ID": "disabled",
+        "EXPO_PUBLIC_ADMOB_ANDROID_SHOP_BANNER_UNIT_ID": "disabled",
+        "EXPO_PUBLIC_ADMOB_ANDROID_REWARDED_UNIT_ID": "disabled",
+        "EXPO_PUBLIC_AD_BUILD_VARIANT": "reward-qualification",
+        "EXPO_PUBLIC_ADS_MODE": "qualification",
+        "EXPO_PUBLIC_LIVE_ADS_ENABLED": "false",
+        "EXPO_PUBLIC_ADS_DIAGNOSTICS_ENABLED": "true",
+        "EXPO_NO_DOTENV": "1"
+      },
+      "distribution": "store",
+      "developmentClient": false,
+      "ios": {
+        "simulator": false,
+        "buildConfiguration": "Release"
       }
     }
   },
   "submit": {
-    "production": {}
+    "production": {
+      "ios": {
+        "ascAppId": "6822845552"
+      }
+    },
+    "testflight-ads": {
+      "ios": {
+        "ascAppId": "6822845552"
+      }
+    }
   }
 }

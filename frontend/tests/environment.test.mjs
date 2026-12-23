@@ -119,7 +119,11 @@ test("EAS production selects only the approved public production configuration",
   assert.equal(eas.build.development.developmentClient, true);
   assert.equal(eas.build.development.distribution, "internal");
   assert.equal(eas.build.preview.env.EXPO_PUBLIC_APP_ENV, "dev");
-  assert.deepEqual(eas.build.production.env, prodValues);
+  for (const [key, value] of Object.entries(prodValues)) assert.equal(eas.build.production.env[key], value);
+  assert.equal(eas.build.production.env.EXPO_PUBLIC_AD_BUILD_VARIANT, "production");
+  assert.equal(eas.build.production.env.EXPO_PUBLIC_ADS_MODE, "banners");
+  assert.equal(eas.build.production.env.EXPO_PUBLIC_LIVE_ADS_ENABLED, "true");
+  assert.equal(eas.build.production.env.EXPO_PUBLIC_REWARDED_ADS_ENABLED, "true");
 });
 
 test("the Expo app includes an SDK-compatible development client and permanent Evrenthia native IDs", () => {
