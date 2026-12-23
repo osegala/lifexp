@@ -35,12 +35,105 @@
     a {
       color: #246746;
     }
+    main { overflow-wrap: anywhere; }
+    #report {
+      background: white;
+      border: 1px solid #c6cec3;
+      border-top: 4px solid #246746;
+      border-radius: 12px;
+      padding: clamp(16px, 4vw, 32px);
+    }
+    #report h2 { margin: 0; line-height: 1.25; }
+    label { display: block; margin-top: 16px; font-weight: 600; }
+    input, select, textarea, button {
+      box-sizing: border-box;
+      font: inherit;
+      padding: 10px;
+      border: 1px solid #68786d;
+      border-radius: 6px;
+      color: inherit;
+      background: white;
+      width: 100%;
+    }
+    textarea { resize: vertical; }
+    button {
+      background: #173c2b;
+      color: white;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    button:hover { background: #246746; }
+    :focus-visible { outline: 3px solid #155bb0; outline-offset: 3px; }
+    #fallback { border-top: 1px solid #c6cec3; margin-top: 24px; }
+    #template { background: #faf7ef; }
+    @media (max-width: 480px) {
+      body { padding: 16px; }
+      select { padding-inline: 4px; }
+    }
   </style>
 </head>
 
 <body>
+<main>
   <h1>Evrenthia Support</h1>
   <p class="subtitle">Help with your Evrenthia adventure.</p>
+
+  <section id="report" aria-labelledby="report-heading">
+    <h2 id="report-heading">Report an Advertisement</h2>
+    <p>
+      Tell us about inappropriate, offensive, misleading, sexual, violent or
+      age-inappropriate ads. Free and Premium users can report an ad at any time,
+      even after it closes. You never need to tap the ad or watch it again.
+    </p>
+    <p>
+      Sending an email shares your email address with Evrenthia Support.
+      You can attach a screenshot in your email app. Redact sensitive information
+      first and leave passwords, account details and payment information out of your report.
+    </p>
+    <form id="ad-report" hidden>
+      <label for="placement">Advertisement placement</label>
+      <select id="placement" required>
+        <option value="">Choose a placement</option>
+        <option>Home banner</option>
+        <option>Shop banner</option>
+        <option>Guild Treasury rewarded video</option>
+        <option>Other/unsure</option>
+      </select>
+      <label for="reason">Reason</label>
+      <select id="reason" required>
+        <option value="">Choose a reason</option>
+        <option>Inappropriate/offensive</option>
+        <option>Age-inappropriate</option>
+        <option>Sexual/violent</option>
+        <option>Misleading/deceptive</option>
+        <option>Difficult to close</option>
+        <option>Other</option>
+      </select>
+      <label for="advertiser">Advertiser or product (optional)</label>
+      <input type="text" id="advertiser" maxlength="100">
+      <label for="when">Approximate date and time (optional)</label>
+      <input type="text" id="when" maxlength="60">
+      <label for="description">Description (optional)</label>
+      <textarea id="description" rows="3" aria-describedby="hint" maxlength="500"></textarea>
+      <p id="hint">A brief description of what you saw helps us investigate.</p>
+      <p id="draft">This opens an email draft. Review it and press Send in your email app.
+        If it doesn’t open or the draft is incomplete, use the template below.</p>
+      <button type="submit" aria-describedby="draft">Report an Advertisement</button>
+    </form>
+
+    <div id="fallback">
+      <h3>Prefer to use webmail?</h3>
+      <p>Copy the template into a new email and fill in any missing details.</p>
+      <p>To: <strong id="recipient">owen.segala@gmail.com</strong><br>
+        Subject: <strong id="subject">Evrenthia — Advertisement Report</strong></p>
+      <label for="template">Report template</label>
+      <textarea id="template" rows="7" readonly>Advertisement placement (Home banner, Shop banner, Guild Treasury rewarded video or other/unsure):
+Reason (inappropriate/offensive, age-inappropriate, sexual/violent, misleading/deceptive, difficult to close or other):
+Advertiser or product (optional):
+Approximate date and time (optional):
+Description (optional):</textarea>
+    </div>
+  </section>
 
   <section>
     <h2>Contact</h2>
@@ -96,5 +189,29 @@
       </a>.
     </p>
   </section>
+</main>
+  <script>
+    const form = document.getElementById("ad-report");
+    const template = document.getElementById("template");
+    const fields = ["placement", "reason", "advertiser", "when", "description"];
+    function updateReport() {
+      template.value = fields.map(id => {
+        const field = document.getElementById(id);
+        return field.labels[0].textContent + ": " + field.value.trim();
+      }).join("\n");
+    }
+    form.addEventListener("input", updateReport);
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      updateReport();
+      const recipient = document.getElementById("recipient").textContent;
+      const subject = document.getElementById("subject").textContent;
+      const body = template.value.replace(/\n/g, "\r\n");
+      window.location.href = "mailto:" + recipient + "?subject=" + encodeURIComponent(subject)
+        + "&body=" + encodeURIComponent(body);
+    });
+    updateReport();
+    form.hidden = false;
+  </script>
 </body>
 </html>
