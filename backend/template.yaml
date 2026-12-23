@@ -85,14 +85,24 @@ Parameters:
   RevenueCatEnvironment:
     Type: String
     Default: sandbox
-    AllowedValues: [sandbox, production]
+    AllowedValues: [sandbox, production, dual]
   RevenueCatSandboxInProdEnabled:
     Type: String
     Default: "false"
     AllowedValues:
       - "false"
       - "true"
-    Description: Temporary TestFlight/sandbox verification against PROD only; defaults off to fail closed. Disable before App Store production billing.
+    Description: Allow sandbox verification for explicitly enrolled PROD accounts; requires RevenueCatSandboxUserIds. Defaults off.
+  RevenueCatSandboxUserIds:
+    Type: String
+    NoEcho: true
+    Default: "[]"
+    Description: JSON array of at most 32 exact Cognito subjects authorized for PROD sandbox verification. No automatic enrollment.
+  RevenueCatV1SecretArn:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^arn:(aws|aws-us-gov|aws-cn):secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$'
+    Description: Full same-region Secrets Manager ARN containing JSON apiKey for V1 grace verification; use the aws/secretsmanager managed key. Never supply the credential itself.
   AdMobSsvEnabled:
     Type: String
     Default: "false"
@@ -105,13 +115,39 @@ Parameters:
     Type: String
     NoEcho: true
     Default: ""
-    Description: Base64-encoded 32-byte claim encryption key; backend only.
+    Description: Legacy backend-only claim key; preserve empty in production. Use AdMobClaimSecretArn for new provisioning.
+  AdMobClaimSecretArn:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^arn:(aws|aws-us-gov|aws-cn):secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$'
+    Description: Full same-region Secrets Manager ARN containing JSON claimKey (standard Base64 of exactly 32 bytes). Use aws/secretsmanager encryption; never supply key material here.
   AdMobIosRewardedUnitId:
     Type: String
     Default: ""
   AdMobAndroidRewardedUnitId:
     Type: String
     Default: ""
+  AdMobSecretDiagnosticEnabled:
+    Type: String
+    Default: "false"
+    AllowedValues: ["false", "true"]
+    Description: Temporarily permit IAM-only no-player-data Lambda secret diagnostics; disable after qualification.
+  AdMobControlledTestEnabled:
+    Type: String
+    Default: "false"
+    AllowedValues: ["false", "true"]
+    Description: Single-account iOS qualification only; requires live rewards false and a private active one-credit session.
+  AdMobControlledTestSessionId:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    Description: Private qualification session UUID; empty outside an authorized test. Never reuse a session.
+  AdMobControlledTestUserId:
+    Type: String
+    NoEcho: true
+    Default: ""
+    AllowedPattern: '^$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    Description: One exact authorized Cognito subject, server-side only; empty outside qualification.
 
   CognitoDeletionProtection:
     Type: String
@@ -129,6 +165,16 @@ Parameters:
     Description: Optional email subscriber for this environment's account-wide budget alerts.
 
 Conditions:
+  HasAdMobClaimSecretArn:
+    Fn::Not:
+      - Fn::Equals:
+          - Ref: AdMobClaimSecretArn
+          - ""
+  HasRevenueCatV1SecretArn:
+    Fn::Not:
+      - Fn::Equals:
+          - Ref: RevenueCatV1SecretArn
+          - ""
   HasBudgetNotificationEmail:
     Fn::Not:
       - Fn::Equals:
@@ -761,7 +807,7 @@ Resources:
         Fn::Sub: "${FunctionNamePrefix}-GetEntitlements"
       CodeUri: functions/get-entitlements/
       Handler: index.handler
-      Description: Retrieves the authenticated player's effective subscription and ad entitlement.
+      Description: Retrieves effective subscription and short-lived banner permission; missing operator configuration denies banners.
       Layers:
         - Ref: ApiSharedLayer
       Policies:
@@ -809,10 +855,20 @@ Resources:
             Ref: AdMobLiveEnabled
           ADMOB_CLAIM_SECRET:
             Ref: AdMobClaimSecret
+          ADMOB_CLAIM_SECRET_ARN:
+            Ref: AdMobClaimSecretArn
           ADMOB_IOS_REWARDED_UNIT_ID:
             Ref: AdMobIosRewardedUnitId
           ADMOB_ANDROID_REWARDED_UNIT_ID:
             Ref: AdMobAndroidRewardedUnitId
+          ADMOB_SECRET_DIAGNOSTIC_ENABLED:
+            Ref: AdMobSecretDiagnosticEnabled
+          ADMOB_CONTROLLED_TEST_ENABLED:
+            Ref: AdMobControlledTestEnabled
+          ADMOB_CONTROLLED_TEST_SESSION_ID:
+            Ref: AdMobControlledTestSessionId
+          ADMOB_CONTROLLED_TEST_USER_ID:
+            Ref: AdMobControlledTestUserId
       Policies:
         - Version: "2012-10-17"
           Statement:
@@ -826,6 +882,15 @@ Resources:
                 Fn::GetAtt:
                   - EvrenthiaDevTable
                   - Arn
+        - Fn::If:
+            - HasAdMobClaimSecretArn
+            - Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Action: secretsmanager:GetSecretValue
+                  Resource:
+                    Ref: AdMobClaimSecretArn
+            - Ref: AWS::NoValue
       Events:
         RewardStatus:
           Type: HttpApi
@@ -888,7 +953,20 @@ Resources:
             Ref: RevenueCatEnvironment
           REVENUECAT_SANDBOX_IN_PROD_ENABLED:
             Ref: RevenueCatSandboxInProdEnabled
+          REVENUECAT_SANDBOX_USER_IDS:
+            Ref: RevenueCatSandboxUserIds
+          REVENUECAT_V1_SECRET_ARN:
+            Ref: RevenueCatV1SecretArn
       Policies:
+        - Fn::If:
+            - HasRevenueCatV1SecretArn
+            - Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Action: secretsmanager:GetSecretValue
+                  Resource:
+                    Ref: RevenueCatV1SecretArn
+            - Ref: AWS::NoValue
         - Version: "2012-10-17"
           Statement:
             - Effect: Allow
@@ -1760,6 +1838,20 @@ Resources:
                 Fn::GetAtt:
                   - EvrenthiaDevTable
                   - Arn
+            - Sid: CheckCosmeticCatalogDuringPurchase
+              Effect: Allow
+              Action:
+                - dynamodb:ConditionCheckItem
+              Resource:
+                Fn::GetAtt:
+                  - EvrenthiaDevTable
+                  - Arn
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys:
+                    - CATALOG#COSMETICS
+                "Null":
+                  dynamodb:LeadingKeys: "false"
       Events:
         PurchaseItem:
           Type: HttpApi

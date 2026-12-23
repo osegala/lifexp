@@ -30,7 +30,7 @@ test("template creates and references the isolated development table", () => {
     assert.doesNotMatch(template, /\$\{TableName\}|\n  TableName:\n    Type: String|TableName: Evrenthia(?:\s|$)/);
 
     const dynamoPolicyResources = template.match(/Fn::GetAtt:\n\s+- EvrenthiaDevTable\n\s+- Arn/g) ?? [];
-    assert.equal(dynamoPolicyResources.length, 35);
+    assert.equal(dynamoPolicyResources.length, 36);
 });
 
 test("development table has one sparse due-notification index", () => {
@@ -249,9 +249,21 @@ test("progression handlers share one SAM layer and retain scoped DynamoDB action
     assert.deepEqual(
         [...resourceBlock("PurchaseItemFunction").matchAll(/- dynamodb:([A-Za-z]+)/g)]
             .map((match) => match[1]).sort(),
-        ["GetItem", "PutItem", "Query", "UpdateItem"]
+        ["ConditionCheckItem", "GetItem", "PutItem", "Query", "UpdateItem"]
     );
     assert.doesNotMatch(template, /dynamodb:TransactWriteItems/);
+});
+
+test("purchase catalog checks add only one table-scoped read permission restricted to the cosmetic partition", () => {
+    const block = resourceBlock("PurchaseItemFunction");
+    const statement = block.slice(block.indexOf("- Sid: CheckCosmeticCatalogDuringPurchase"), block.indexOf("      Events:"));
+    assert.match(statement, /Action:\n\s+- dynamodb:ConditionCheckItem\n\s+Resource:/);
+    assert.match(statement, /Resource:\n\s+Fn::GetAtt:\n\s+- EvrenthiaDevTable\n\s+- Arn\n\s+Condition:/);
+    assert.match(statement, /ForAllValues:StringEquals:\n\s+dynamodb:LeadingKeys:\n\s+- CATALOG#COSMETICS/);
+    assert.match(statement, /"Null":\n\s+dynamodb:LeadingKeys: "false"/);
+    assert.equal((statement.match(/dynamodb:ConditionCheckItem/g) ?? []).length, 1);
+    assert.doesNotMatch(statement, /USER#|dynamodb:\*|Resource: "?\*|IfExists|StringLike|dynamodb:(?:PutItem|UpdateItem)/);
+    assert.equal((template.match(/Sid: CheckCosmeticCatalogDuringPurchase/g) ?? []).length, 1);
 });
 
 test("every public API handler receives and imports the canonical API helper layer", () => {
@@ -287,7 +299,13 @@ test("every public API handler receives and imports the canonical API helper lay
         assert.match(block, /- Ref: ApiSharedLayer/, resource);
         assert.match(block, /- dynamodb:GetItem/, `${resource} active-profile read permission`);
         assert.doesNotMatch(block, /dynamodb:\*|Resource:\s*["']?\*/, `${resource} least privilege`);
-        assert.match(source, /\/opt\/nodejs\/http\.mjs/, path);
+        if (["get-tasks/index.mjs", "complete-task/index.mjs"].includes(path)) {
+            assert.match(source, /from "\.\/http\.mjs"/, path);
+            assert.equal(readFileSync(`${backend}/functions/${path.replace("index.mjs", "http.mjs")}`, "utf8"),
+                readFileSync(`${backend}/layers/api-shared/nodejs/http.mjs`, "utf8"));
+        } else {
+            assert.match(source, /\/opt\/nodejs\/http\.mjs/, path);
+        }
         assert.match(source, /await requireActivePlayer\(event,/, `${path} active-profile guard`);
         assert.doesNotMatch(
             source,
@@ -428,4 +446,63 @@ test("production catalog seeding contains only static catalog records", () => {
 
 test("GitHub workflows contain no automatic production deployment", () => {
     assert.doesNotMatch(workflows, /evrenthia-prod|Evrenthia-Prod|sam deploy|cloudformation deploy/);
+});
+
+test("dual verification adds server-only sandbox enrollment without altering deployed config", () => {
+    assert.match(resourceBlock("RevenueCatEnvironment"), /AllowedValues: \[sandbox, production, dual\]/);
+    for (const [parameter, variable, defaultValue] of [
+        ["RevenueCatSandboxUserIds", "REVENUECAT_SANDBOX_USER_IDS", '"[]"'],
+    ]) {
+        const definition = resourceBlock(parameter);
+        assert.ok(definition.includes(`Type: String\n    NoEcho: true\n    Default: ${defaultValue}`));
+        assert.ok(resourceBlock("BillingFunction").includes(`${variable}:\n            Ref: ${parameter}`));
+        assert.equal(template.split(`${variable}:`).length - 1, 1);
+        assert.ok(!samconfig.includes(parameter));
+        for (const file of ["app.config.js", "app.json", "eas.json", ".env.example", ".env.production.example"]) {
+            assert.ok(!readFileSync(`${repository}/frontend/${file}`, "utf8").includes(variable), file);
+        }
+    }
+});
+
+
+test("V1 Secrets Manager access is optional, bound to its exact ARN, and granted only to BillingFunction", () => {
+    const parameter = resourceBlock("RevenueCatV1SecretArn"), billing = resourceBlock("BillingFunction");
+    assert.match(parameter, /Type: String\n    Default: ""/);
+    assert.match(parameter, /AllowedPattern:.*secretsmanager/);
+    assert.match(billing, /REVENUECAT_V1_SECRET_ARN:\n            Ref: RevenueCatV1SecretArn/);
+    assert.match(template, /HasRevenueCatV1SecretArn:\n    Fn::Not:[\s\S]*?Ref: RevenueCatV1SecretArn\n          - ""/);
+    assert.match(billing, /Fn::If:\n            - HasRevenueCatV1SecretArn[\s\S]*?Action: secretsmanager:GetSecretValue\n                  Resource:\n                    Ref: RevenueCatV1SecretArn\n            - Ref: AWS::NoValue/);
+    assert.equal((template.match(/secretsmanager:GetSecretValue/g) ?? []).length, 2);
+    assert.equal((template.match(/REVENUECAT_V1_SECRET_ARN:/g) ?? []).length, 1);
+    assert.doesNotMatch(template, /RevenueCatV1SecretApiKey|REVENUECAT_V1_SECRET_API_KEY|resolve:secretsmanager|kms:Decrypt|AWS::SecretsManager::Secret/);
+    assert.doesNotMatch(samconfig, /RevenueCatV1Secret/);
+    for (const file of ["app.config.js", "app.json", "eas.json", ".env.example", ".env.production.example"]) {
+        assert.doesNotMatch(readFileSync(`${repository}/frontend/${file}`, "utf8"), /REVENUECAT_V1_SECRET|RevenueCatV1Secret/, file);
+    }
+});
+
+test("production SAM overrides leave existing RevenueCat parameters unspecified for UsePreviousValue updates", () => {
+    assert.doesNotMatch(configSection("prod.deploy.parameters"), /RevenueCat/);
+    for (const name of ["RevenueCatSecretApiKey", "RevenueCatWebhookAuthorization", "RevenueCatProjectId", "RevenueCatEntitlementId",
+        "RevenueCatProductId", "RevenueCatAppId", "RevenueCatStoreIdentifier", "RevenueCatStore", "RevenueCatEnvironment", "RevenueCatSandboxInProdEnabled"]) {
+        assert.match(resourceBlock(name), /Type: String/);
+        assert.ok(resourceBlock("BillingFunction").includes(`Ref: ${name}`) || name.startsWith("RevenueCatProduct")
+            || ["RevenueCatAppId", "RevenueCatStoreIdentifier", "RevenueCatStore"].includes(name));
+    }
+});
+
+test("AdMob Secrets Manager access is exact-ARN, optional and isolated from Billing and every other function", () => {
+    const reward = resourceBlock("AdRewardsFunction"), parameter = resourceBlock("AdMobClaimSecretArn");
+    assert.match(parameter, /Type: String\n    Default: ""/);
+    assert.match(parameter, /AllowedPattern:.*secretsmanager/);
+    assert.match(reward, /ADMOB_CLAIM_SECRET_ARN:\n            Ref: AdMobClaimSecretArn/);
+    assert.match(reward, /Fn::If:\n            - HasAdMobClaimSecretArn[\s\S]*?Action: secretsmanager:GetSecretValue\n                  Resource:\n                    Ref: AdMobClaimSecretArn\n            - Ref: AWS::NoValue/);
+    assert.match(template, /HasAdMobClaimSecretArn:\n    Fn::Not:[\s\S]*?Ref: AdMobClaimSecretArn\n          - ""/);
+    assert.doesNotMatch(resourceBlock("BillingFunction"), /AdMobClaimSecret/);
+    assert.equal((template.match(/ADMOB_CLAIM_SECRET_ARN:/g) ?? []).length, 1);
+    assert.doesNotMatch(template, /resolve:secretsmanager|kms:Decrypt|AWS::SecretsManager::Secret/);
+    assert.doesNotMatch(samconfig, /AdMob/);
+    for (const file of ["app.config.js", "app.json", "eas.json", ".env.example", ".env.production.example"]) {
+        assert.doesNotMatch(readFileSync(`${repository}/frontend/${file}`, "utf8"), /ADMOB_CLAIM_SECRET|AdMobClaimSecret/, file);
+    }
 });
