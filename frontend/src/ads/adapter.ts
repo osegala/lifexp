@@ -3,9 +3,10 @@ import { apiRoutes } from "../api/routes";
 import type { RewardedAdResult, RewardedAdStatus } from "./rewarded";
 
 export type AdProviderAdapter = {
+  demoOnly?: boolean;
   loadBanner(): "placeholder" | null;
   getRewardStatus(): Promise<RewardedAdStatus>;
-  showRewarded(): Promise<{ providerEventId: string; devSimulation: boolean }>;
+  showRewarded(expectedCoins?: number): Promise<{ providerEventId: string; devSimulation: boolean } | { demo: true }>;
   verifyRewardedCompletion(providerEventId: string): Promise<RewardedAdResult>;
 };
 

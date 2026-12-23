@@ -69,6 +69,7 @@ export default function HomeContent(props: Props) {
   const insets = useSafeAreaInsets();
   const today = tasksForView(tasks?.tasks ?? [], "Today", tasks?.time.date ?? "");
   return <ScreenShell contentContainerStyle={styles.content} contentInsetAdjustmentBehavior="never"
+    footer={<View testID="home-ad-footer" style={{ paddingLeft: insets.left, paddingRight: insets.right }}>{props.ad}</View>}
     overlay={<Svg pointerEvents="none" {...(Platform.OS === "web" ? { "aria-hidden": true } : { accessible: false })} style={styles.navBlend}>
       <Defs><LinearGradient id="home-nav-blend" x1="0" y1="0" x2="0" y2="1">
         <Stop offset="0" stopColor={ui.colors.navigation} stopOpacity={0} />
@@ -161,7 +162,6 @@ export default function HomeContent(props: Props) {
       {!achievements && <UiText variant="caption" style={styles.secondary}>{(props.achievementsLoading ?? loading) ? "Loading achievements…" : "Achievements unavailable. Refresh Home to try again."}</UiText>}
       {achievements?.achievements.length === 0 && <UiText variant="caption" style={styles.secondary}>No achievements to display yet.</UiText>}
     </SurfaceCard>
-    {props.ad}
   </ScreenShell>;
 }
 

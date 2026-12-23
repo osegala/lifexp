@@ -11,6 +11,7 @@ import * as model from "../src/entitlements/model.ts";
 import * as adsModel from "../src/ads/model.ts";
 import * as theme from "../src/theme/theme.ts";
 import * as adDiagnostics from "../src/ads/debug.ts";
+import { BannerPolicy, BANNER_POLICY_TIMEOUT_MS } from "../src/ads/banner-policy.ts";
 
 const require = createRequire(import.meta.url);
 function load(path, imports) {
@@ -22,8 +23,8 @@ function load(path, imports) {
   return exports;
 }
 const rewarded = load("../src/ads/rewarded.ts", { "../api/errors": { apiError } });
-const status = (used = 0) => ({ rewardCoins: 10, coins: 40 + used * 10, rewardedAdsUsedToday: used,
-  rewardedAdsRemainingToday: 3 - used, date: "2026-10-08", timeZone: "America/New_York", available: true });
+const status = (used = 0) => ({ dailyLimit: 3, rewardCoins: 10, coins: 40 + used * 10, rewardedAdsUsedToday: used,
+  rewardedAdsRemainingToday: 3 - used, date: "2026-10-08", timeZone: "UTC", available: true });
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
 const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree?.props ? [tree, ...nodes(tree.props.children)] : [];
 const text = tree => typeof tree === "string" ? tree : Array.isArray(tree) ? tree.map(text).join("") : tree?.props ? text(tree.props.children) : "";
@@ -82,6 +83,22 @@ test("account changes and disposal discard late rewards; feedback/Premium suppre
   flow.dispose(); flow.setScope("user", true); await flow.refresh(); assert.equal(flow.getSnapshot().phase, "idle");
 });
 
+test("definitively rejected or expired claims stop retrying while network failures retain their receipt", async () => {
+  for (const code of ["AD_COMPLETION_UNVERIFIED", "REWARDED_AD_FREE_ONLY"]) {
+    let attempts = 0;
+    const { flow, calls } = fixture({ verifyRewardedCompletion: async () => {
+      attempts++; throw { response: { data: { error: { code, message: "Rejected claim" } } } };
+    } });
+    await flow.refresh(); await flow.request(); await flow.complete();
+    assert.equal(flow.getSnapshot().phase, "idle"); assert.equal(flow.getSnapshot().status, null);
+    assert.match(flow.getSnapshot().error, /could not be verified or has expired/);
+    await flow.complete(); await flow.request();
+    assert.equal(attempts, 1); assert.equal(calls.filter(c => c === "prepare").length, 1);
+    await flow.refresh(); await flow.request();
+    assert.equal(calls.filter(c => c === "prepare").length, 2);
+  }
+});
+
 test("unconfirmed/malformed allowance fails closed; server cap reached on another device updates the exhausted CTA", async () => {
   const f = fixture({ getRewardStatus: async () => ({ ...status(), rewardedAdsRemainingToday: 99 }) });
   await f.flow.refresh(); await f.flow.request(); assert.equal(f.flow.getSnapshot().status, null); assert.deepEqual(f.calls, []);
@@ -100,7 +117,7 @@ function uiFixture(t) {
   const state = { route: "/shop", feedback: false, loading: false, user: { id: "user", onboardingCompleted: true },
     entitlements: { ...model.FREE_ENTITLEMENTS, confirmed: true, loading: false } };
   const ads = load("../src/ads/Ads.tsx", {
-    react: { useState: () => [f.flow], useEffect: fn => effects.push(fn), useSyncExternalStore: (_, get) => get(),
+    react: { useState: initial => { const value = initial(); return [value instanceof BannerPolicy ? value : f.flow]; }, useEffect: fn => effects.push(fn), useSyncExternalStore: (_, get) => get(),
       createContext: value => (context = { value, Provider: "Provider" }), useContext: c => c.value },
     "expo-router": { usePathname: () => state.route }, "react-native": { Text: "Text", AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) }, StyleSheet: { create: x => x } },
     "../context/AuthContext": { useAuth: () => state }, "../context/CompletionFeedbackContext": { useFeedbackActive: () => state.feedback },
@@ -108,6 +125,8 @@ function uiFixture(t) {
     "../config/environment": { environment: { environment: "dev" } }, "../components/LifeCard": "Card", "../components/LifeButton": "Button",
     "../theme/theme": theme, "./model": adsModel, "./adapter": { devAdAdapter: f.adapter }, "./rewarded": rewarded,
     "./native": load("../src/ads/native.tsx", {}),
+    "./banner-policy": { BannerPolicy, BANNER_POLICY_TIMEOUT_MS }, "../api/client": { api: {} }, "../api/routes": { apiRoutes },
+    "./banner-client": { bannerClientHeaders: () => ({}) },
   });
   const render = onReward => { effects.length = 0; context.value = ads.AdProvider({ children: null }).props.value; return ads.RewardedAdButton({ onReward }); };
   return { ...f, state, ads, render, effects };
@@ -168,7 +187,7 @@ test("real DEV controls support cancellation, explicit completion, loading, anno
   tree = f.render(); assert.equal(nodes(tree).find(n => n.type === "GameNotice").props.message, "10 coins confirmed by Evrenthia.");
   await f.flow.request(); nodes(f.render()).find(n => n.props.title === "Cancel DEV ad").props.onPress(); assert.equal(f.flow.getSnapshot().phase, "idle");
   for (let used = 2; used <= 3; used++) { await f.flow.request(); await f.flow.complete(); }
-  tree = f.render(); assert.equal(nodes(tree).find(n => n.props.title === "Daily ad rewards claimed").props.disabled, true);
+  tree = f.render(); assert.equal(nodes(tree).find(n => n.props.title === "Daily Limit Reached").props.disabled, true);
   const button = readFileSync(new URL("../src/components/LifeButton.tsx", import.meta.url), "utf8");
   assert.match(button, /accessibilityRole="button"/); assert.match(button, /accessibilityLabel=\{accessibilityLabel \?\? title\}/); assert.match(button, /minHeight: 48/);
 });
@@ -199,4 +218,45 @@ test("real Shop replaces balance with the authoritative total, including duplica
   const onReward = Screen().props.rewarded.props.onReward;
   onReward({ ...status(1), duplicate: false }); assert.equal(shop.player.coins, 50);
   onReward({ ...status(1), duplicate: true }); assert.equal(shop.player.coins, 50); assert.equal(refreshes, 2);
+});
+
+test("restart recovers a pending SSV across an offline poll and refreshes once without playback", async () => {
+  const offer = { ...status(), pendingClaimId: "adm:pending" };
+  let offline = true;
+  const balances = [];
+  const { flow, calls, adapter } = fixture({
+    getRewardStatus: async () => offer,
+    verifyRewardedCompletion: async id => {
+      assert.equal(id, "adm:pending");
+      if (offline) throw new Error("offline");
+      return { ...status(1), duplicate: false };
+    }
+  });
+  flow.onRecovered = result => balances.push(result.coins);
+  await flow.refresh();
+  assert.equal(flow.getSnapshot().phase, "ready");
+  await flow.request();
+  assert.deepEqual(balances, []);
+  offline = false;
+  await flow.refresh();
+  adapter.getRewardStatus = async () => ({ ...flow.getSnapshot().status, lastGrantId: "adm:pending" });
+  await flow.refresh();
+  assert.deepEqual(balances, [50]);
+  assert.deepEqual(calls, []);
+});
+
+test("unsupported offers cannot start playback or replace a confirmed balance", async () => {
+  for (const change of [{ rewardCoins: 2 }, { rewardCoins: 20 }, { dailyLimit: 4, rewardedAdsRemainingToday: 4 }, { timeZone: "EST" }]) {
+    const f = fixture({ getRewardStatus: async () => ({ ...status(), ...change }) });
+    await f.flow.refresh();
+    await f.flow.request();
+    assert.deepEqual(f.calls, []);
+    assert.equal(f.flow.getSnapshot().status, null);
+  }
+  const f = fixture({ verifyRewardedCompletion: async () => ({ ...status(1), rewardCoins: 2, available: false, duplicate: false }) });
+  await f.flow.refresh();
+  await f.flow.request();
+  assert.equal(await f.flow.complete(), null);
+  assert.equal(f.flow.getSnapshot().status.coins, 40);
+  assert.equal(f.flow.getSnapshot().phase, "ready");
 });

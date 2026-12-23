@@ -77,7 +77,7 @@ function content() {
   const h = hooks(), sources = { garden: { uri: "garden.png" }, library: { uri: "library.png" } }, resolutions = [];
   const Home = load("../src/components/HomeContent.tsx", {
     react: h.react, "react-native": { ...native, Platform: { OS: "web" } }, "../theme/theme": theme, "../tasks/scheduling": scheduling,
-    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 59, bottom: 34, left: 0, right: 0 }) },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 59, bottom: 34, left: 44, right: 34 }) },
     "react-native-svg": { __esModule: true, default: "Svg", Defs: "Defs", LinearGradient: "LinearGradient", Rect: "Rect", Stop: "Stop" },
     "@expo/vector-icons/MaterialCommunityIcons": "Icon",
     "../avatar/assetRegistry": { getEquippedSceneSource: (cosmetics, id, type) => {
@@ -159,7 +159,7 @@ test("Today uses canonical eligibility and ordering, previews three rows, and ro
     /api\.(post|patch|put|delete)|completeTask\(|useCompletionFeedback|new Date\(/);
 });
 
-test("real currencies, XP, achievement rewards, Profile and final banner placement are preserved", () => {
+test("Home preserves authoritative content and anchors the banner outside scrolling with horizontal safe areas", () => {
   const c = content(); let profile = 0;
   const { tree } = c.render({ onProfile: () => profile++ });
   assert.deepEqual(find(tree, "Resource").map(x => [x.props.resource, x.props.value]), [["coins", 739], ["worldPoints", 881]]);
@@ -171,7 +171,20 @@ test("real currencies, XP, achievement rewards, Profile and final banner placeme
   assert.equal(find(tree, "Quests")[0].props.tone, "parchment");
   find(tree, "UiPressable").find(x => x.props.accessibilityLabel === "Open Profile").props.onPress();
   assert.equal(profile, 1);
-  assert.equal(tree.props.children.at(-1), "banner-slot");
+  assert.equal(tree.props.footer.props.children, "banner-slot");
+  assert.deepEqual(tree.props.footer.props.style, { paddingLeft: 44, paddingRight: 34 });
+  assert.equal(tree.props.children.includes("banner-slot"), false);
+  assert.equal(tree.props.footer.props.style.position, undefined, "normal flow reserves space above the non-absolute tab bar");
+});
+
+test("Home reward details use old or increased API coins without a client-side uplift", () => {
+  const c = content();
+  for (const coins of [1, 2, 4, 5, 7, 12, 14]) {
+    const row = task("server", "Server quest", "09:00", { coinReward: coins });
+    const { tree } = c.render({ tasks: { ...taskData, tasks: [row] } });
+    const detail = find(tree, "ListRowCard")[0].props;
+    assert.ok(JSON.stringify(detail).includes(`+${coins} coins`));
+  }
 });
 
 test("loading/errors never fabricate data or a clear schedule; stale content and retry remain accessible", () => {
