@@ -27,7 +27,7 @@ const tasks: TasksResponse = { time: { timeZone: user.timeZone, date: goals.date
   tasks: ["Read a chapter", "Take an afternoon walk", "Plan tomorrow"].map((title, index) => ({
     taskId: String(index), title, description: null, taskSize: "NORMAL", repeatType: "DAILY", repeatDays: [],
     active: true, archived: false, completed: false, completedToday: false, isScheduledToday: true, isDueToday: true,
-    currentStreak: 2, bestStreak: 4, xpReward: 35, coinReward: 4, dueTime: ["12:00", "16:00", "20:00"][index],
+    currentStreak: 2, bestStreak: 4, xpReward: 35, coinReward: 5, dueTime: ["12:00", "16:00", "20:00"][index],
   })) };
 const achievements: AchievementsResponse = { summary: { earned: 2, locked: 6, total: 8, completionPercent: 25, byType: {} },
   achievements: [{ achievementId: "steps", name: "First Steps", description: "Complete your first task.", type: "TASK",

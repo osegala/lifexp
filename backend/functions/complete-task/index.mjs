@@ -13,8 +13,9 @@ import {
     planCompletion,
     weekday,
     weekBounds
-} from "/opt/nodejs/task-completion.mjs";
-import { isRecurring, nextScheduledDate } from "/opt/nodejs/task-schedule.mjs";
+} from "./task-completion.mjs";
+import { isRecurring, nextScheduledDate } from "./task-schedule.mjs";
+import { completionPrecondition, occurrenceId, requireOccurrence, scheduleRevision } from "./task-occurrences.mjs";
 import {
     achievementCatalogFromItem,
     achievementPut,
@@ -22,29 +23,26 @@ import {
     dailyGoalCompletionCount,
     earnedAchievementIdsFromItems,
     evaluateAchievementAwards
-} from "/opt/nodejs/achievements.mjs";
+} from "./achievements.mjs";
 import {
     buildingCatalogFromItem,
     percentageBonus,
     playerBuildingsFromItems,
     resolveBuildingEffects
-} from "/opt/nodejs/building-effects.mjs";
+} from "./building-effects.mjs";
 import {
     authSubject,
-    badRequest,
     errorResponse,
     handleApiError,
-    internalServerError,
     jsonResponse as response,
-    notFound,
     parseJsonBody,
     requireActivePlayer,
     requiredString,
     unauthorized
-} from "/opt/nodejs/http.mjs";
-import { levelInfo } from "/opt/nodejs/leveling.mjs";
-import { resolveTaskReward } from "/opt/nodejs/task-rewards.mjs";
-import { activityStreak } from "/opt/nodejs/activity-streak.mjs";
+} from "./http.mjs";
+import { levelInfo } from "./leveling.mjs";
+import { resolveTaskReward } from "./task-rewards.mjs";
+import { activityStreak } from "./activity-streak.mjs";
 
 const client = new DynamoDBClient({});
 const TABLE_NAME = process.env.TABLE_NAME;
@@ -81,6 +79,7 @@ function taskFrom(item, taskId) {
         repeatType: item.repeatType?.S ?? "NONE",
         repeatDays: repeatDays(item),
         startDate: item.startDate?.S ?? null,
+        endDate: item.endDate?.S ?? null,
         dueTime: item.dueTime?.S ?? null,
         active: item.active?.BOOL !== false,
         archived: item.archived?.BOOL === true,
@@ -93,7 +92,8 @@ function taskFrom(item, taskId) {
         xpReward: reward.xp,
         coinReward: reward.coins,
         createdAt: item.createdAt?.S ?? null,
-        updatedAt: item.updatedAt?.S ?? null
+        updatedAt: item.updatedAt?.S ?? null,
+        scheduleSchemaVersion: item.scheduleSchemaVersion ? Number(item.scheduleSchemaVersion.N) : 1
     };
 }
 
@@ -147,25 +147,29 @@ async function queryPrefix(pk, prefix) {
     return items;
 }
 
-function taskUpdate(taskKey, plan, today, now) {
+function taskUpdate(taskKey, plan, today, now, timeZone) {
     if (!plan.recurring) {
         return {
             Update: {
                 TableName: TABLE_NAME,
                 Key: taskKey,
-                UpdateExpression: "SET #completed = :true, #completedAt = :now, #updatedAt = :now",
+                UpdateExpression: "SET #completed = :true, #completedAt = :now, #updatedAt = :now, #completedLocalDate = :today, #completedTimeZone = :timeZone",
                 ConditionExpression: "attribute_exists(PK) AND attribute_exists(SK) AND (attribute_not_exists(#archived) OR #archived = :false) AND (attribute_not_exists(#active) OR #active = :true) AND (attribute_not_exists(#completed) OR #completed = :false)",
                 ExpressionAttributeNames: {
                     "#archived": "archived",
                     "#active": "active",
                     "#completed": "completed",
                     "#completedAt": "completedAt",
-                    "#updatedAt": "updatedAt"
+                    "#updatedAt": "updatedAt",
+                    "#completedLocalDate": "completedLocalDate",
+                    "#completedTimeZone": "completedTimeZone"
                 },
                 ExpressionAttributeValues: {
                     ":true": { BOOL: true },
                     ":false": { BOOL: false },
-                    ":now": { S: now }
+                    ":now": { S: now },
+                    ":today": { S: today },
+                    ":timeZone": { S: timeZone }
                 }
             }
         };
@@ -345,6 +349,7 @@ function completionResponse(task, profile, plan, timeZone, today, now, weekStart
             repeatType: task.repeatType,
             repeatDays: task.repeatDays,
             startDate: task.startDate,
+            endDate: task.endDate,
             dueTime: task.dueTime,
             nextScheduledDate: plan.recurring ? nextScheduledDate(task, today, true) : null,
             active: task.active,
@@ -406,7 +411,7 @@ function completionResponse(task, profile, plan, timeZone, today, now, weekStart
     };
 }
 
-async function complete(userPk, taskId) {
+async function complete(userPk, taskId, expected) {
     const taskKey = { PK: { S: userPk }, SK: { S: `TASK#${taskId}` } };
     const profileKey = { PK: { S: userPk }, SK: { S: "PROFILE" } };
 
@@ -439,6 +444,7 @@ async function complete(userPk, taskId) {
         }
 
         const now = clock.toISOString();
+        requireOccurrence(task, today, timeZone, expected);
         const { start: weekStart, end: weekEnd } = weekBounds(today);
         const weekId = isoWeekId(today);
         const recurring = isRecurring(task);
@@ -547,6 +553,7 @@ async function complete(userPk, taskId) {
                         entityType: { S: "TASK_COMPLETION" },
                         taskId: { S: taskId },
                         completionDate: { S: today },
+                        timeZone: { S: timeZone },
                         completedAt: { S: now },
                         repeatType: { S: task.repeatType },
                         xpAwarded: { N: String(plan.xp) },
@@ -567,11 +574,18 @@ async function complete(userPk, taskId) {
         });
         transaction.push(completionHistoryPut(userPk, history));
 
-        const taskWrite = taskUpdate(taskKey, plan, today, now);
+        const taskWrite = taskUpdate(taskKey, plan, today, now, timeZone);
         // Retry against fresh schedule/rewards if an edit races with completion.
         taskWrite.Update.ConditionExpression += taskItem.updatedAt?.S
             ? " AND #updatedAt = :expectedUpdatedAt" : " AND attribute_not_exists(#updatedAt)";
         if (taskItem.updatedAt?.S) taskWrite.Update.ExpressionAttributeValues[":expectedUpdatedAt"] = taskItem.updatedAt;
+        // Timestamp equality alone cannot detect an edit within the same millisecond.
+        for (const field of ["repeatType", "repeatDays", "startDate", "endDate", "dueTime", "taskSize", "xpReward", "coinReward", "createdAt", "scheduleSchemaVersion"]) {
+            const name = `#guard_${field}`, value = `:guard_${field}`;
+            taskWrite.Update.ExpressionAttributeNames[name] = field;
+            taskWrite.Update.ConditionExpression += taskItem[field] ? ` AND ${name} = ${value}` : ` AND attribute_not_exists(${name})`;
+            if (taskItem[field]) taskWrite.Update.ExpressionAttributeValues[value] = taskItem[field];
+        }
         transaction.push(
             taskWrite,
             profileUpdate(profileKey, profileItem, plan, now),
@@ -581,6 +595,8 @@ async function complete(userPk, taskId) {
         );
 
         try {
+            // Do not commit a stale local-day precondition after a slow read across midnight.
+            if (localDate(new Date(), timeZone) !== today) continue;
             await client.send(new TransactWriteItemsCommand({
                 TransactItems: transaction,
                 ClientRequestToken: randomUUID()
@@ -588,7 +604,14 @@ async function complete(userPk, taskId) {
 
             return {
                 statusCode: 200,
-                body: completionResponse(task, profile, plan, timeZone, today, now, weekStart, weekEnd)
+                body: {
+                    ...completionResponse(task, profile, plan, timeZone, today, now, weekStart, weekEnd),
+                    ...(expected ? { occurrence: {
+                        occurrenceId: occurrenceId(task, expected.occurrenceDate), taskId,
+                        occurrenceDate: expected.occurrenceDate, timeZone, completedLocalDate: today,
+                        scheduleRevision: scheduleRevision(task, timeZone)
+                    } } : {})
+                }
             };
         } catch (error) {
             if (error.name !== "TransactionCanceledException" && error.name !== "TransactionConflictException") {
@@ -626,23 +649,21 @@ export const handler = async (event) => {
         return handleApiError(error, "Complete task path validation failed");
     }
 
+    let expected = null;
     if (event.body) {
         try {
-            const body = parseJsonBody(event);
-            if (!body || Array.isArray(body) || typeof body !== "object" || Object.keys(body).length) {
-                return badRequest("VALIDATION_ERROR", "Completion fields are managed by the server.");
-            }
+            expected = completionPrecondition(parseJsonBody(event));
         } catch (error) {
             return handleApiError(error, "Complete task JSON parsing failed");
         }
     }
 
     try {
-        const result = await complete(`USER#${userId}`, taskId);
+        const result = await complete(`USER#${userId}`, taskId, expected);
         return result.statusCode === 200
             ? response(200, result.body)
             : errorResponse(result.statusCode, result.code, result.message, result.details);
     } catch (error) {
-        return internalServerError("Complete task failed", error);
+        return handleApiError(error, "Complete task failed");
     }
 };

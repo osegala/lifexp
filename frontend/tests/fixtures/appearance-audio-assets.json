@@ -1,0 +1,118 @@
+[
+  {
+    "path": "assets/avatar/v2/appearance/hair/aligned/windblown-layers-neutral.png",
+    "sha256": "e633e92b5c0e002a08c8a125b1b6949e13c05b5765577cfb1f8fe599852615c8"
+  },
+  {
+    "path": "assets/avatar/v2/appearance/hair/aligned/side-swept-layers-neutral.png",
+    "sha256": "b06409d12039f383ca9719c0d8fc3321a8e55d1f34928e782249a158d918ab96"
+  },
+  {
+    "path": "assets/avatar/v2/appearance/hair/aligned/spring-curls-neutral.png",
+    "sha256": "9d91ca7ec720b595a7bc3c537ab1373c6b50fc8648cb789f40f6a9cf57a345b4"
+  },
+  {
+    "path": "assets/avatar/v2/appearance/hair/aligned/skyward-spikes-neutral.png",
+    "sha256": "e2c3e61dbbd64461213ac12b64aa502a48afe0113e030d3fd718c5740a728769"
+  },
+  {
+    "path": "assets/avatar/v2/appearance/hair/aligned/tousled-layers-neutral.png",
+    "sha256": "d723f051ac4e982dab89bf0bef410deb73dd548b97659c985c71b171fbb7a4d7"
+  },
+  {
+    "path": "assets/avatar/v2/appearance/hair/aligned/curtain-bob-neutral.png",
+    "sha256": "36bc590e77ff9ccc143219414f9fd199395cdd472adb78e0ae48c222345cb5cd"
+  },
+  {
+    "path": "assets/avatar/v2/appearance/hair/framed/high-ponytail-neutral.png",
+    "sha256": "531f78e6a67ba3183a2da109f8a4e35318fa3df36ad47d65ccb51e8c9da16315"
+  },
+  {
+    "path": "assets/avatar/v2/appearance/hair/framed/twin-braids-neutral.png",
+    "sha256": "2d2f778232a772da789d507b0c5454a8c680036863a0d41b82027641b1423161"
+  },
+  {
+    "path": "assets/avatar/v2/appearance/hair/framed/twin-braids-details.png",
+    "sha256": "cb27532170df202df8e47f7f2b4a35dcf30732b962664822c6e1ce0fbb1d1f8d"
+  },
+  {
+    "path": "assets/avatar/v2/appearance/hair/aligned/feathered-sweep-neutral.png",
+    "sha256": "8295f7e621d693fd46f0f974d63e2145f8f5ed08e0acc475260155b9e8864a51"
+  },
+  {
+    "path": "assets/avatar/v2/appearance/hair/framed/long-shag-neutral.png",
+    "sha256": "a255d66fc560db572c71ce35174f6ef9b005d6755fef7c30431702110b017356"
+  },
+  {
+    "path": "assets/avatar/v2/hair/close-waves.png",
+    "sha256": "cadad82945dd866a329321cf28284d1785b086e52862d63de2f32d2c892471f1"
+  },
+  {
+    "path": "assets/avatar/v2/hair/tapered-coils.png",
+    "sha256": "ce343b93c65f3c4f07637023adba5d182aa018cc3f539ce1235eb835f21e6980"
+  },
+  {
+    "path": "assets/avatar/v2/hair/cornrows.png",
+    "sha256": "a6756641f093a0f9c347ff64d2c0e6d089aa2a40981c58d1a6ebdb42b0bae25f"
+  },
+  {
+    "path": "assets/avatar/v2/hair/loc-updo.png",
+    "sha256": "5992c5bb2c77c2fb256f44993169331acb2071313d5133791dd18dd49ae0b39c"
+  },
+  {
+    "path": "assets/avatar/v2/hair/two-strand-twists.png",
+    "sha256": "d95e5e817c2c8c857a50a2ee36f498cd7a6109de1a862b8dcc9f9f8af4eaae48"
+  },
+  {
+    "path": "assets/avatar/v2/hair/rounded-curls.png",
+    "sha256": "d3e218ae9102ebdf2f04c9cc03c9b806ea785b1ba3079268dc4174e9dccba87d"
+  },
+  {
+    "path": "assets/avatar/v2/hair/box-braids.png",
+    "sha256": "012ab2a572002e95a42b4a70643c71026f7aaad535d0e08e9af0c5aea2d59918"
+  },
+  {
+    "path": "assets/avatar/v2/hair/twin-puffs.png",
+    "sha256": "e13be1b48fa0b6cbff698e9b24e9582db6be477fc562299f075bc3a2a458b249"
+  },
+  {
+    "path": "assets/avatar/v2/hair/bantu-knots.png",
+    "sha256": "147552ac3d21f54b9a3a8b9bec6107bd129c154c40fc1e2f93cfbe697f2be9a1"
+  },
+  {
+    "path": "assets/avatar/v2/hair/half-up-twists.png",
+    "sha256": "0f0b8c44a3b7c7929453ef0c465189371a899e419a3ba2c8a99834ebd4e142d8"
+  },
+  {
+    "path": "assets/audio/achievement.wav",
+    "sha256": "c2bd4f8f6a6bae68fe3346c03786a4c0c52899e5fed8b2b9e6ffbf19e3293277"
+  },
+  {
+    "path": "assets/audio/complete.wav",
+    "sha256": "ba43476a62bee0c553bfce73e162f35a4416a2cba6d1cfaaca7a739e99319bab"
+  },
+  {
+    "path": "assets/audio/equip.wav",
+    "sha256": "75db679eb2b25a251a7ca75a540064ee952a8aac58f799d395d10ceab5233526"
+  },
+  {
+    "path": "assets/audio/level.wav",
+    "sha256": "5c8292fb9f787b823c98d66073ea755ac5a3b3ef777ab88ee31d796d869387a3"
+  },
+  {
+    "path": "assets/audio/purchase.wav",
+    "sha256": "9902728331cca29019ff7a3b907f106ec6a80f7c7f6276ed17433e1e2a6c2967"
+  },
+  {
+    "path": "assets/audio/reward.wav",
+    "sha256": "f3ae3e92b7e50225daf9364ca2cd823fa2eee4d7d823936eaa2791aa17515713"
+  },
+  {
+    "path": "assets/audio/wayfarer.wav",
+    "sha256": "5977a6008baef05b366d5020cc0015c8eae28013679bb3232cae18f22ba6f6d9"
+  },
+  {
+    "path": "assets/audio/elven-companion.mp3",
+    "sha256": "ea9955b7f1fc61d97eca0aab5635ab1a49f94a84ed4663a2a7081ff34d3f5167"
+  }
+]

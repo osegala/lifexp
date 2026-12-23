@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import * as profileLogic from "../functions/update-me/logic.mjs";
 import * as http from "../layers/api-shared/nodejs/http.mjs";
-import * as appearance from "../layers/api-shared/nodejs/appearance.mjs";
+import * as appearance from "../functions/update-me/appearance.mjs";
 import { notificationWakeups } from "../layers/api-shared/nodejs/notification-wakeup.mjs";
 import { nextDueAt } from "../layers/notification-shared/nodejs/scheduling.mjs";
 
@@ -49,7 +49,7 @@ test("actual timezone PATCH atomically saves IANA and wakes task and daily notif
         }
     };
     const imports = { "@aws-sdk/client-dynamodb": sdk, "/opt/nodejs/notification-wakeup.mjs": { notificationWakeups },
-        "./logic.mjs": profileLogic, "/opt/nodejs/appearance.mjs": appearance, "/opt/nodejs/http.mjs": http };
+        "./logic.mjs": profileLogic, "./appearance.mjs": appearance, "/opt/nodejs/http.mjs": http };
     const source = readFileSync(new URL("../functions/update-me/index.mjs", import.meta.url), "utf8")
         .replace(/import\s*\{([^}]+)\}\s*from\s*"([^"]+)";/g, (_, members, path) => `const {${members.replace(/\bas\b/g, ":")}} = imports[${JSON.stringify(path)}];`)
         .replace("export const handler", "const handler");

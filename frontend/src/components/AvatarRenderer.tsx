@@ -40,6 +40,8 @@ type Props = {
   cosmetics?: Cosmetic[];
   showBackground?: boolean;
   size?: "compact" | "regular";
+  /** Onboarding only: align the shared rig's foot anchor with a solid preview floor. */
+  grounded?: boolean;
 };
 
 export default function AvatarRenderer({
@@ -58,6 +60,7 @@ export default function AvatarRenderer({
   cosmetics,
   showBackground = true,
   size = "regular",
+  grounded = false,
 }: Props) {
   const backgroundImage = getEquippedSceneSource(
     cosmetics,
@@ -69,7 +72,7 @@ export default function AvatarRenderer({
   const clothingSprites = [
     ...(cosmetics === undefined
       ? resolveSpriteSet("registration-default", DEFAULT_CHARACTER_SPRITES)
-          .filter(({ layer }) => !hairId || !layer.startsWith("hair"))
+          .filter(({ layer }) => hairId === undefined || !layer.startsWith("hair"))
       : []),
     ...getEquippedCharacterSprites(cosmetics, bottomId, "BOTTOM"),
     ...getEquippedCharacterSprites(cosmetics, bootsId, "BOOTS"),
@@ -108,7 +111,7 @@ export default function AvatarRenderer({
   }
 
   return (
-    <View style={[styles.stage, size === "compact" && styles.compactStage]}>
+    <View style={[styles.stage, size === "compact" && styles.compactStage, grounded && styles.groundedStage]}>
       {showBackground && (backgroundImage ? (
         <Image
           source={backgroundImage}
@@ -121,11 +124,11 @@ export default function AvatarRenderer({
 
       {auraImage ? (
         <Image source={auraImage} style={styles.auraImage} resizeMode="contain" />
-      ) : (
+      ) : !grounded && (
         <View style={styles.auraGlow} />
       )}
 
-      <View style={styles.shadow} />
+      {!grounded && <View style={styles.shadow} />}
 
       <View
         style={styles.characterCanvas}
@@ -133,7 +136,7 @@ export default function AvatarRenderer({
           .map(({ layer }) => layer)
           .join(", ")}`}
       >
-        <CharacterSpriteLayers sprites={characterSprites} tintColors={tintColors} />
+        <CharacterSpriteLayers sprites={characterSprites} tintColors={tintColors} grounded={grounded} />
       </View>
 
       {petImage ? (
@@ -217,6 +220,9 @@ const styles = StyleSheet.create({
     height: "100%",
     overflow: "visible",
   },
+  // The native SVG fits the actual measured panel, sharing one coordinate space
+  // for all layers. Its standing viewport ends at the rigs' Y1208 foot anchor.
+  groundedStage: { width: "100%", height: "100%", aspectRatio: undefined },
   petImage: {
     position: "absolute",
     right: 2,

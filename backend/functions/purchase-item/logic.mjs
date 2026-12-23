@@ -25,12 +25,18 @@ export function planPurchase(catalog, profile, {
         throw new PurchaseError(409, "ITEM_ALREADY_OWNED", "Item is already owned.");
     }
 
-    const catalogPrice = Number(catalog.price ?? 0);
+    const catalogPrice = catalog.price;
     const requiredLevel = Number(catalog.requiredLevel ?? 1);
     const price = Number(offer?.effectivePrice ?? catalogPrice);
     const discountPercent = Number(offer?.discountPercent ?? 0);
     const effectiveRequiredLevel = Number(offer?.effectiveRequiredLevel ?? requiredLevel);
     const playerLevel = Number(profile.level ?? 1);
+    if (!Number.isSafeInteger(catalogPrice) || catalogPrice < 0 || !Number.isSafeInteger(price) || price < 0 || price > catalogPrice) {
+        throw new PurchaseError(503, "ITEM_PRICE_INVALID", "This item's price is unavailable. Please refresh the shop.");
+    }
+    if (!Number.isSafeInteger(profile.coins) || profile.coins < 0) {
+        throw new PurchaseError(503, "PLAYER_BALANCE_INVALID", "Your coin balance is unavailable. Please refresh the shop.");
+    }
     if (playerLevel < effectiveRequiredLevel) {
         throw new PurchaseError(403, "ITEM_LOCKED", "Required level not reached.", {
             requiredLevel,

@@ -11,7 +11,7 @@ import {
     HAIR_IDS,
     normalizeAppearance,
     SKIN_COLOR_IDS
-} from "../layers/api-shared/nodejs/appearance.mjs";
+} from "../functions/update-me/appearance.mjs";
 import { profilePutRequest } from "../functions/create-profile/logic.mjs";
 import { ProfilePatchError, validateProfilePatch } from "../functions/update-me/logic.mjs";
 
@@ -40,6 +40,17 @@ test("legacy and malformed profiles normalize to safe appearance defaults", () =
         ...DEFAULT_APPEARANCE,
         bodyType: "GIRL"
     });
+});
+
+test("explicit bald remains null through JSON and DynamoDB while absent or invalid hair keeps the existing default", () => {
+    assert.equal(normalizeAppearance({ hairId: null }).hairId, null);
+    assert.equal(normalizeAppearance({ hairId: { NULL: true } }).hairId, null);
+    assert.deepEqual(validateProfilePatch({ hairId: null }, APPEARANCE_VALUES), { hairId: null });
+    for (const hairId of [undefined, "", "bald", false, {}, { NULL: false }]) {
+        assert.equal(normalizeAppearance({ hairId }).hairId, DEFAULT_APPEARANCE.hairId);
+    }
+    assert.throws(() => validateProfilePatch({ hairId: null }, { ...APPEARANCE_VALUES, hairId: HAIR_IDS }),
+        error => error.code === "INVALID_HAIR_ID", "older allowlists must not accept an unsupported NULL");
 });
 
 test("all 20 built-in hairstyles survive partial PATCH validation and stored-profile normalization", () => {

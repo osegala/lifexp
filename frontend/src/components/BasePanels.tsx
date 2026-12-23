@@ -36,7 +36,7 @@ export function BaseBuildingPanel({ building, description, descriptionOpen, erro
 }) {
   const maxed = building.level >= building.maxLevel;
   return <SurfaceCard style={styles.panel}>
-    <ScrollView style={styles.details} contentContainerStyle={styles.detailContent}>
+    <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} style={styles.details} contentContainerStyle={styles.detailContent}>
       <View style={styles.heading}>
         <Image source={getBuildingImageSource(building.type, building.visualTier)} resizeMode="contain" style={styles.art} accessible={false} aria-hidden />
         <View style={styles.headingCopy}>

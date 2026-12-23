@@ -1,22 +1,26 @@
 import FantasyMaterial from "./FantasyMaterial";
+import ButtonSurface from "./ButtonSurface";
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import { StyleSheet, View, type TextProps, type ViewProps } from "react-native";
 import { uiTheme as ui } from "../../theme/theme";
 import { UiText } from "./Primitives";
 
 const resources = {
+  xp: { icon: "star-four-points", color: ui.colors.secondary, backgroundColor: ui.colors.gemSurface, label: "Experience" },
   coins: { icon: "circle-multiple-outline", color: ui.colors.coin, backgroundColor: ui.colors.coinSurface, label: "Coins" },
   gems: { icon: "diamond-stone", color: ui.colors.gem, backgroundColor: ui.colors.gemSurface, label: "Gems" },
   worldPoints: { icon: "castle", color: ui.colors.primary, backgroundColor: ui.colors.successSurface, label: "World Points" },
 } as const;
 
 // Display-only: callers supply authoritative values; no balance/reward calculation.
-export function ResourcePill({ resource, value, tone = "paper", style }: { resource: keyof typeof resources; value: number | string; tone?: "paper" | "hud"; style?: ViewProps["style"] }) {
+export function ResourcePill({ resource, value, tone = "paper", style, textStyle }: { resource: keyof typeof resources; value: number | string; tone?: "paper" | "hud" | "plaque"; style?: ViewProps["style"]; textStyle?: TextProps["style"] }) {
   const treatment = resources[resource];
-  return <View accessible accessibilityLabel={`${treatment.label}: ${value}`} style={[styles.pill, { backgroundColor: treatment.backgroundColor }, tone === "hud" && styles.hud, style]}>
+  const decorated = tone !== "paper";
+  return <View accessible accessibilityLabel={`${treatment.label}: ${value}`} style={[styles.pill, { backgroundColor: treatment.backgroundColor }, decorated && styles.hud, style]}>
     {tone === "hud" && <FantasyMaterial kind="resource" />}
-    <MaterialCommunityIcons name={treatment.icon} size={ui.size.smallIcon} color={tone === "hud" ? ui.colors.navigationActive : treatment.color} accessible={false} aria-hidden />
-    <UiText variant="caption" style={{ color: tone === "hud" ? ui.colors.onPrimary : treatment.color, fontVariant: ["tabular-nums"] }}>{value}</UiText>
+    {tone === "plaque" && <ButtonSurface />}
+    <MaterialCommunityIcons name={treatment.icon} size={ui.size.smallIcon} color={decorated ? ui.colors.navigationActive : treatment.color} accessible={false} aria-hidden />
+    <UiText variant="caption" style={[{ color: decorated ? ui.colors.onPrimary : treatment.color, fontVariant: ["tabular-nums"] }, textStyle]}>{value}</UiText>
   </View>;
 }
 

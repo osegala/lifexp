@@ -67,5 +67,17 @@ service-account*.json
 # Logs
 *.log
 
+# Local signed artifacts must never enter the EAS source upload.
+*.ipa
+
 # AWS SAM build output
 backend/.aws-sam/
+
+# Local signing, interpreter and deployment outputs
+__pycache__/
+*.py[cod]
+*.mobileprovision
+/credentials.json
+/docs/**/*.zip
+/docs/production-1.2/
+/backend/.deployment-evidence/

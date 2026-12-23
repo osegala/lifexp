@@ -25,9 +25,17 @@ export type Task = {
   taskSize: TaskSize;
   repeatType: "NONE" | "DAILY" | "WEEKLY" | "MONTHLY";
   repeatDays: string[];
+  createdAt?: string | null;
   startDate?: string | null;
+  endDate?: string | null;
   dueTime?: string | null;
   nextScheduledDate?: string | null;
+  lastCompletedDate?: string | null;
+  // Present only on occurrence-aware reads; legacy cached task projections remain valid.
+  scheduleRevision?: string;
+  scheduleSchemaVersion?: number;
+  completedLocalDate?: string | null;
+  completedTimeZone?: string | null;
   active: boolean;
   archived: boolean;
   completed: boolean;
@@ -51,6 +59,32 @@ export type TasksResponse = {
   };
   tasks: Task[];
 };
+
+export type TaskOccurrence = {
+  occurrenceId: string;
+  taskId: string;
+  occurrenceDate: string | null; // null is an undated one-off, not today's recurring date.
+  timeZone: string;
+  scheduleRevision: string;
+  scheduled: boolean;
+  completed: boolean | null; // null means historical completion is unknown.
+  completionSource: "LEDGER" | "LAST_COMPLETED_DATE" | "LEGACY_TODAY" | "ONE_OFF_STATE" | "UNKNOWN" | "NONE";
+  completedAt: string | null;
+  completedLocalDate: string | null;
+  completedTimeZone: string | null;
+  canComplete: boolean;
+  reason: string | null;
+};
+
+export type TaskCalendarQuery = { from: string; to: string; limit?: number; cursor?: string; includeArchived?: boolean };
+export type TaskCalendarResponse = TasksResponse & {
+  calendar: { from: string; to: string; summaryScope: "PAGE"; historyScope: "CURRENT_RULE_WITH_CONFIRMED_COMPLETIONS" };
+  capabilities: { occurrenceReads: true; dateSpecificCompletion: true; newScheduleWrites: false; maxRangeDays: number; maxTasksPerPage: number };
+  occurrences: TaskOccurrence[];
+  pagination: { nextCursor: string | null };
+};
+
+export type OccurrenceCompletionInput = Pick<TaskOccurrence, "occurrenceDate" | "scheduleRevision">;
 
 export type LevelProgress = {
   level: number;
@@ -76,6 +110,7 @@ export type CompletionResponse = {
   };
   player: { xp: number; coins: number; worldPoints: number; tasksCompleted: number; level: number };
   time: { date: string; completedAt: string };
+  occurrence?: Pick<TaskOccurrence, "occurrenceId" | "taskId" | "occurrenceDate" | "timeZone" | "scheduleRevision"> & { completedLocalDate: string };
   newAchievements: {
     achievementId: string;
     name: string;

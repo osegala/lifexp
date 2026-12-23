@@ -26,10 +26,11 @@ import { isPremium, readEntitlement } from "/opt/nodejs/entitlements.mjs";
 const client = new DynamoDBClient({});
 const TABLE_NAME = process.env.TABLE_NAME;
 
-const queryPrefix = (pk, prefix) => client.send(new QueryCommand({
+const queryPrefix = (pk, prefix, consistentRead = false) => client.send(new QueryCommand({
     TableName: TABLE_NAME,
     KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
-    ExpressionAttributeValues: { ":pk": { S: pk }, ":prefix": { S: prefix } }
+    ExpressionAttributeValues: { ":pk": { S: pk }, ":prefix": { S: prefix } },
+    ConsistentRead: consistentRead
 }));
 
 function catalogItem(item) {
@@ -37,7 +38,7 @@ function catalogItem(item) {
         itemId: item.itemId?.S,
         name: item.name?.S,
         category: item.category?.S,
-        price: Number(item.price?.N ?? 0),
+        price: Number(item.price?.N),
         requiredLevel: Number(item.requiredLevel?.N ?? 1),
         requiredAchievement: item.requiredAchievement?.S ?? null,
         requiresPremium: item.requiresPremium?.BOOL === true,
@@ -70,7 +71,7 @@ export const handler = async (event) => {
             achievementCatalogResult,
             dailyStatsResult
         ] = await Promise.all([
-            queryPrefix("CATALOG#COSMETICS", "ITEM#"),
+            queryPrefix("CATALOG#COSMETICS", "ITEM#", true),
             queryPrefix(userPk, "ITEM#"),
             queryPrefix(userPk, "ACHIEVEMENT#"),
             queryPrefix("CATALOG#BUILDINGS", "BUILDING#"),

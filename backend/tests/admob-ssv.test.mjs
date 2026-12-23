@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createCipheriv, createDecipheriv, generateKeyPairSync, sign, verify } from "node:crypto";
 import { fixture } from "../test-support/ad-reward-fixture.mjs";
-import { diagnosticReason } from "../functions/ad-rewards/diagnostics.mjs";
+import { diagnosticReason, ssvDiagnostics } from "../functions/ad-rewards/diagnostics.mjs";
 
 const now = Date.parse("2026-10-08T16:00:00Z");
 const unit = "ca-app-pub-3940256099942544/5224354917";
@@ -46,6 +46,84 @@ function encryptedClaim(plaintext, aad = "EVRENTHIA_ADMOB_COINS_V1") {
   const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
   return `adm:${Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString("base64url")}`;
 }
+
+const claimSecretArn = "arn:aws:secretsmanager:us-east-2:123456789012:secret:fixture/claim-key-AbCd12";
+const secretEnvironment = { ...envVars, ADMOB_CLAIM_SECRET: "", ADMOB_CLAIM_SECRET_ARN: claimSecretArn, ADMOB_LIVE_ENABLED: "true" };
+const secretRequest = async () => ({ ARN: claimSecretArn, SecretString: JSON.stringify({ claimKey: envVars.ADMOB_CLAIM_SECRET }) });
+
+test("Secrets Manager claims preserve user binding, signature verification and exactly-once transactional crediting", async t => {
+  captureDiagnostics(t);
+  const f = setup({ env: "prod", envVars: secretEnvironment, secretRequest });
+  const ticket = (await f.prepareNative()).data;
+  assert.equal(f.secretCalls.length, 1);
+  assert.equal(JSON.stringify(ticket).includes(envVars.ADMOB_CLAIM_SECRET), false);
+  assert.equal((await f.statusNative(ticket.providerEventId, "other")).status, 403);
+  const raw = f.query(ticket), before = f.writes.length;
+  assert.equal((await f.callback(raw.replace("reward_amount=10", "reward_amount=99"))).status, 403);
+  assert.equal(f.writes.length, before);
+  assert.equal((await f.callback(raw)).data.coins, 110);
+  const writes = f.writes.length;
+  assert.equal((await f.callback(raw)).data.duplicate, true);
+  assert.equal(f.items.get("USER#tester/PROFILE").coins.N, "110"); assert.equal(f.writes.length, writes);
+  assert.equal(f.secretCalls.length, 1);
+});
+
+test("disabled live rewards, signed probes, unsigned callbacks and Premium never retrieve the claim key or credit coins", async t => {
+  captureDiagnostics(t);
+  const f = setup({ env: "prod", envVars: { ...secretEnvironment, ADMOB_LIVE_ENABLED: "false" } });
+  const before = structuredClone([...f.items]);
+  assert.equal((await f.statusNative()).data.available, false);
+  assert.equal((await f.prepareNative()).status, 503);
+  const ticket = { providerEventId: "adm:invalid", binding: "fixture" };
+  assert.equal((await f.callback(f.query(ticket, { custom_data: undefined, ad_unit: "12345" }))).status, 200);
+  assert.equal((await f.callback(f.query(ticket))).status, 503);
+  assert.equal((await f.callback("unsigned")).status, 403);
+  assert.equal(f.secretCalls.length, 0); assert.equal(f.writes.length, 0); assert.deepEqual([...f.items], before);
+  const premium = setup({ env: "prod", envVars: secretEnvironment });
+  premium.setPremium(); assert.equal((await premium.prepareNative()).status, 403);
+  assert.equal(premium.secretCalls.length, 0); assert.equal(premium.writes.length, 0);
+});
+
+test("secret failure never falls back to legacy key, exposes values, or changes an existing receipt, balance or entitlement", async t => {
+  const logs = captureDiagnostics(t);
+  const f = setup({ env: "prod", envVars: { ...secretEnvironment, ADMOB_CLAIM_SECRET: envVars.ADMOB_CLAIM_SECRET },
+    secretRequest: async () => { throw new Error(envVars.ADMOB_CLAIM_SECRET); } });
+  const before = structuredClone([...f.items]);
+  for (const result of [await f.prepareNative(), await f.statusNative(), await f.callback(f.query({ providerEventId: "adm:invalid", binding: "fixture" }))]) {
+    assert.equal(result.status, 503); assert.equal(result.data.error.code, "AD_PROVIDER_UNAVAILABLE");
+    assert.equal(JSON.stringify(result).includes(envVars.ADMOB_CLAIM_SECRET), false);
+  }
+  assert.equal(JSON.stringify(logs).includes(envVars.ADMOB_CLAIM_SECRET), false);
+  assert.deepEqual([...f.items], before); assert.equal(f.writes.length, 0);
+  const invalid = setup({ env: "prod", envVars: { ...secretEnvironment, ADMOB_CLAIM_SECRET_ARN: "not-an-arn", ADMOB_CLAIM_SECRET: envVars.ADMOB_CLAIM_SECRET } });
+  assert.equal((await invalid.prepareNative()).status, 503); assert.equal(invalid.secretCalls.length, 0);
+});
+
+test("expired secret cache failure preserves prepared receipts and balances without serving stale key material", async t => {
+  captureDiagnostics(t);
+  let failed = false;
+  const f = setup({ env: "prod", envVars: secretEnvironment, secretRequest: async () => {
+    if (failed) throw new Error("private provider details"); return secretRequest();
+  } });
+  const ticket = (await f.prepareNative()).data, before = structuredClone([...f.items]);
+  f.setNow(new Date(now + 5 * 60000).toISOString()); failed = true;
+  const raw = f.query(ticket, { timestamp: String(now + 5 * 60000) });
+  assert.equal((await f.callback(raw)).status, 503);
+  assert.deepEqual([...f.items], before); assert.equal(f.writes.length, 1);
+});
+
+test("Secrets Manager-backed claims retain strict stored-expiry rejection", async t => {
+  captureDiagnostics(t);
+  for (const expiry of [undefined, { S: "not-a-date" }, { S: "Infinity" }, { N: "NaN" }]) {
+    const f = setup({ env: "prod", envVars: secretEnvironment, secretRequest });
+    const ticket = (await f.prepareNative()).data;
+    const receipt = [...f.items.values()].find(item => item.providerEventId?.S === ticket.providerEventId);
+    if (expiry === undefined) delete receipt.expiresAt; else receipt.expiresAt = expiry;
+    const before = structuredClone([...f.items]);
+    assert.equal((await f.callback(f.query(ticket))).status, 403);
+    assert.deepEqual([...f.items], before); assert.equal(f.writes.length, 1);
+  }
+});
 
 test("API Gateway v2 query is percent-decoded once for SHA-256/DER; parsed parameters never supply the signed payload", async t => {
   captureDiagnostics(t);
@@ -164,6 +242,141 @@ test("valid signed probe with exactly empty custom_data returns 200 and changes 
   assert.deepEqual([...f.items], before); assert.equal(f.calls.length, 0); assert.equal(f.writes.length, 0);
 });
 
+test("production probe-only configuration verifies Google's signed URL test without a claim key or live rewards", async t => {
+  const logs = captureDiagnostics(t);
+  const f = setup({ env: "prod", enabled: "false", envVars: { ...envVars, ADMOB_LIVE_ENABLED: "false", ADMOB_CLAIM_SECRET: "" } });
+  const before = structuredClone([...f.items]);
+  for (const ad_unit of [unit, unit.split("/")[1]]) for (const custom_data of [undefined, ""]) {
+    const raw = f.query({}, { ad_unit, custom_data, user_id: undefined, transaction_id: "probe-only-test" });
+    for (let i = 0; i < 3; i++) assert.deepEqual(await f.callback(raw), { status: 200, data: { received: true } });
+  }
+  assert.deepEqual([...f.items], before); assert.equal(f.calls.length, 0); assert.equal(f.writes.length, 0);
+  assert.equal(f.keyCalls.length, 1);
+  assert.equal(logs.length, 12);
+  assert.ok(logs.every(record => record.event === "admob_ssv.verification" && record.reason === "PROBE_ACCEPTED"
+    && record.signature_verified === true && Object.keys(record).length === 3));
+  assert.equal((await f.prepareNative()).status, 503);
+  assert.equal((await f.statusNative()).data.available, false);
+  assert.equal((await f.call("POST", { provider: "ADMOB", platform: "ANDROID" }, null, "/ads/reward/prepare")).status, 401);
+  assert.equal(f.writes.length, 0);
+});
+
+test("probe-only callbacks reject unsigned, malformed, wrong key/time and invalid field formats without data access", async () => {
+  const f = setup({ env: "prod", enabled: "false", envVars: { ...envVars, ADMOB_LIVE_ENABLED: "false", ADMOB_CLAIM_SECRET: "" } });
+  const probe = { custom_data: undefined, user_id: undefined, transaction_id: "probe-only-test" };
+  const raw = f.query({}, probe), before = structuredClone([...f.items]);
+  for (const bad of [undefined, "", "timestamp=1", raw.split("&signature=")[0],
+    raw.replace(/signature=[^&]+/, "signature=invalid"), raw.replace("key_id=123", "key_id=999"),
+    raw.replace("&signature=", "&reward_amount=10&signature="), raw.replace("reward_amount=10", "reward_amount=99"),
+    ...[{ ad_unit: "not-a-unit" }, { ad_unit: "ca-app-pub-0/0" }, { ad_unit: "1".repeat(31) },
+      { reward_amount: "0" }, { reward_amount: "-1" }, { reward_amount: "1.5" }, { reward_amount: "1e2" },
+      { reward_amount: "1".repeat(10) }, { reward_item: " " }, { reward_item: "a".repeat(101) }, { transaction_id: "" },
+      { transaction_id: "a".repeat(201) }, { timestamp: String(now - 11 * 60_000) }, { timestamp: String(now + 120_000) }]
+      .map(fields => f.query({}, { ...probe, ...fields }))]) {
+    assert.equal((await f.callback(bad)).status, 403);
+  }
+  assert.deepEqual([...f.items], before); assert.equal(f.calls.length, 0); assert.equal(f.writes.length, 0);
+});
+
+test("production live gate rejects every nonempty claim before data access, even with a valid claim key and prepared claim", async () => {
+  const enabled = setup(), ticket = (await enabled.prepareNative()).data;
+  for (const key of ["", envVars.ADMOB_CLAIM_SECRET]) {
+    const f = setup({ env: "prod", enabled: "false", envVars: { ...envVars, ADMOB_LIVE_ENABLED: "false", ADMOB_CLAIM_SECRET: key } });
+    const before = structuredClone([...f.items]);
+    for (const custom_data of [ticket.providerEventId, "malformed", " "]) {
+      const raw = f.query(ticket, { custom_data });
+      for (let i = 0; i < 2; i++) assert.equal((await f.callback(raw)).status, 503);
+    }
+    assert.deepEqual([...f.items], before); assert.equal(f.calls.length, 0); assert.equal(f.writes.length, 0);
+  }
+});
+
+test("SSV disabled or missing unit configuration keeps even valid signed probes unavailable without fetching keys", async () => {
+  for (const override of [{ ADMOB_SSV_ENABLED: "false" }, { ADMOB_ANDROID_REWARDED_UNIT_ID: "" }]) {
+    const f = setup({ env: "prod", enabled: "false", envVars: { ...envVars, ADMOB_LIVE_ENABLED: "false", ...override } });
+    assert.equal((await f.callback(f.query({}, { custom_data: undefined, user_id: undefined }))).status, 503);
+    assert.equal(f.keyCalls.length, 0); assert.equal(f.calls.length, 0); assert.equal(f.writes.length, 0);
+  }
+});
+
+test("production accepts signed numeric dashboard probes with sample rewards without player or entitlement access", async t => {
+  const logs = []; t.mock.method(console, "warn", record => logs.push(record)); t.mock.method(console, "info", record => logs.push(record));
+  const iosUnit = "ca-app-pub-9453537141674066/3668257544";
+  const f = setup({ env: "prod", enabled: "false", envVars: { ADMOB_SSV_ENABLED: "true", ADMOB_LIVE_ENABLED: "false",
+    ADMOB_IOS_REWARDED_UNIT_ID: iosUnit } });
+  const fields = { custom_data: undefined, user_id: undefined, ad_network: "5450213213286189855", ad_unit: iosUnit.split("/")[1],
+    reward_amount: "10", reward_item: "coins", timestamp: String(now), transaction_id: "18fa792de1bca816048293fc71035638" };
+  // Google documents numeric ad_unit and sample rewards. These synthetic values are not a captured callback
+  // or an assertion that the undocumented dashboard test identifier is fixed.
+  f.setPremium();
+  const before = structuredClone([...f.items]);
+  for (const sample of [{ ad_unit: "2747237135", reward_amount: "10", reward_item: "coins" },
+    { ad_unit: "2747237135", reward_amount: "5", reward_item: "coins" },
+    ...[iosUnit, iosUnit.split("/")[1], "2747237135", "1234567890"]
+      .map(ad_unit => ({ ad_unit, reward_amount: "100", reward_item: "Sample points" }))]) {
+    for (const custom_data of [undefined, ""]) {
+      logs.length = 0;
+      const raw = f.query({}, { ...fields, ...sample, custom_data });
+      assert.deepEqual(await f.callback(raw), { status: 200, data: { received: true } });
+      assert.deepEqual(logs, [{ event: "admob_ssv.verification", reason: "PROBE_ACCEPTED", signature_verified: true }]);
+      assert.deepEqual([...f.items], before); assert.equal(f.calls.length, 0); assert.equal(f.writes.length, 0);
+      assert.equal((await f.callback(raw.replace(/signature=[^&]+/, "signature=invalid"))).status, 403);
+      assert.deepEqual(logs.at(-1), { event: "admob_ssv.verification", reason: "ECDSA_INVALID", signature_verified: false });
+    }
+  }
+  for (const [override, reason] of [
+    [{ ad_unit: "unknown" }, "PROBE_AD_UNIT_INVALID"],
+    [{ reward_amount: "-5" }, "PROBE_REWARD_AMOUNT_INVALID"], [{ reward_item: " " }, "PROBE_REWARD_ITEM_INVALID"],
+    [{ transaction_id: "a".repeat(201) }, "PROBE_TRANSACTION_ID_INVALID"],
+  ]) {
+    logs.length = 0;
+    assert.equal((await f.callback(f.query({}, { ...fields, ...override }))).status, 403);
+    assert.deepEqual(logs, [{ event: "admob_ssv.verification", reason, signature_verified: true }]);
+  }
+  logs.length = 0;
+  assert.deepEqual(await f.callback(f.query({}, fields)), { status: 200, data: { received: true } });
+  assert.deepEqual(logs, [{ event: "admob_ssv.verification", reason: "PROBE_ACCEPTED", signature_verified: true }]);
+  assert.deepEqual([...f.items], before); assert.equal(f.calls.length, 0); assert.equal(f.writes.length, 0);
+  assert.equal(f.items.get("USER#tester/PROFILE").coins.N, "100");
+});
+
+test("production reason codes separate parser, timestamp, key lookup, signature and live-reward failures", async t => {
+  const logs = []; t.mock.method(console, "warn", record => logs.push(record));
+  const f = setup({ env: "prod", enabled: "false", envVars: { ...envVars, ADMOB_LIVE_ENABLED: "false", ADMOB_CLAIM_SECRET: "" } });
+  const fields = { custom_data: undefined, user_id: undefined, transaction_id: "documented-shape-probe" }, raw = f.query({}, fields);
+  for (const [bad, reason, signature_verified, status] of [
+    [undefined, "CALLBACK_FORMAT_INVALID", false, 403], ["ad_network=x", "CALLBACK_ORDER_INVALID", false, 403],
+    [raw.replace("key_id=123", "key_id=not-a-number"), "SIGNATURE_FORMAT_INVALID", false, 403],
+    [raw.replace("&signature=", "&reward_amount=10&signature="), "DUPLICATE_PARAMETERS", false, 403],
+    [f.query({}, { ...fields, timestamp: String(now - 11 * 60_000) }), "TIMESTAMP_INVALID", false, 403],
+    [raw.replace("key_id=123", "key_id=999"), "KEY_ID_UNKNOWN", false, 403],
+    [raw.replace(/signature=[^&]+/, "signature=invalid"), "ECDSA_INVALID", false, 403],
+    [f.query({}, { ...fields, custom_data: "private-nonempty-claim" }), "REWARDING_DISABLED", true, 503],
+  ]) {
+    logs.length = 0; assert.equal((await f.callback(bad)).status, status);
+    assert.deepEqual(logs, [{ event: "admob_ssv.verification", reason, signature_verified }]);
+  }
+  const failure = setup({ env: "prod", envVars: { ...envVars, ADMOB_LIVE_ENABLED: "false" }, request: async () => { throw new Error("private-fetch-error"); } });
+  logs.length = 0; assert.equal((await failure.callback(raw)).status, 503);
+  assert.deepEqual(logs, [{ event: "admob_ssv.verification", reason: "KEYS_UNAVAILABLE", signature_verified: false }]);
+  assert.equal(f.calls.length, 0); assert.equal(failure.calls.length, 0); assert.equal(f.writes.length, 0);
+  assert.doesNotMatch(JSON.stringify(logs), /private-/);
+});
+
+test("SSV logger accepts only fixed reasons and one boolean, with no request metadata or private error strings", t => {
+  const logs = []; t.mock.method(console, "warn", record => logs.push(record)); t.mock.method(console, "info", record => logs.push(record));
+  for (const environment of ["dev", "production", undefined]) ssvDiagnostics(environment)("ECDSA_INVALID", true);
+  assert.deepEqual(logs, []);
+  const log = ssvDiagnostics("prod");
+  log("private-user-token-claim-signature", { userId: "private-user", signature: "private-signature" });
+  log(Object.assign(new Error("private-error"), { code: "ECDSA_INVALID" }), false);
+  assert.deepEqual(logs, [
+    { event: "admob_ssv.verification", reason: "INTERNAL_ERROR", signature_verified: false },
+    { event: "admob_ssv.verification", reason: "INTERNAL_ERROR", signature_verified: false },
+  ]);
+  assert.doesNotMatch(JSON.stringify(logs), /private-/);
+});
+
 test("unsigned or invalidly signed callbacks without custom_data are rejected, never accepted as probes", async () => {
   const f = setup(), before = structuredClone([...f.items]);
   const raw = f.query({}, { custom_data: undefined, user_id: undefined, transaction_id: "probe" });
@@ -195,20 +408,20 @@ test("a signed real claim still requires its matching user_id binding", async ()
   assert.deepEqual([...f.items], before);
 });
 
-test("signed probes before and after real rewards never consume the three-per-local-day allowance", async () => {
-  const f = setup(), tickets = await Promise.all(Array.from({ length: 4 }, () => f.prepareNative()));
+test("signed probes before and after real rewards never consume the three-per-UTC-day allowance", async () => {
+  const f = setup();
   const probe = f.query({}, { custom_data: undefined, user_id: undefined, transaction_id: "daily-probe" });
   const before = structuredClone([...f.items]), calls = f.calls.length, writes = f.writes.length;
   for (let i = 0; i < 4; i++) assert.equal((await f.callback(probe)).status, 200);
   assert.deepEqual([...f.items], before); assert.equal(f.calls.length, calls); assert.equal(f.writes.length, writes);
   assert.equal((await f.statusNative()).data.rewardedAdsRemainingToday, 3);
   for (let i = 0; i < 3; i++) {
-    const result = await f.callback(f.query(tickets[i].data));
+    const result = await f.callback(f.query((await f.prepareNative()).data));
     assert.equal(result.status, 200); assert.equal(result.data.coins, 110 + i * 10);
   }
   const exhausted = structuredClone([...f.items]);
   assert.equal((await f.callback(probe)).status, 200); assert.deepEqual([...f.items], exhausted);
-  const fourth = await f.callback(f.query(tickets[3].data));
+  const fourth = await f.prepareNative();
   assert.equal(fourth.status, 429); assert.equal(fourth.data.error.code, "AD_DAILY_LIMIT");
   assert.equal(f.items.get("USER#tester/PROFILE").coins.N, "130");
 });
@@ -249,9 +462,12 @@ test("invalid signature, altered signed bytes, unknown key, duplicate/malformed 
 
 test("signed wrong unit/reward/binding/time and missing or tampered claims cannot grant", async () => {
   const f = setup(), ticket = (await f.prepareNative()).data;
-  for (const fields of [{ ad_unit: "ca-app-pub-0/0" }, { reward_amount: "99" }, { reward_item: "xp" }, { user_id: "other" },
+  const before = structuredClone([...f.items]);
+  for (const fields of [{ ad_unit: "ca-app-pub-0/0" }, { ad_unit: "2747237135" }, { ad_unit: "1234567890" },
+    { reward_amount: "2" }, { reward_amount: "20" }, { reward_amount: "99" }, { reward_item: "xp" }, { user_id: "other" },
     { timestamp: String(now - 11 * 60_000) }, { timestamp: String(now + 120_000) }, { custom_data: ticket.providerEventId.slice(0, -3) + "bad" }])
     assert.equal((await f.callback(f.query(ticket, fields))).status, 403);
+  assert.deepEqual([...f.items], before);
   f.items.clear(); assert.equal((await f.callback(f.query(ticket))).status, 403);
 });
 
@@ -270,12 +486,13 @@ test("duplicate transaction and concurrent callbacks grant once; distinct fourth
   const duplicates = await Promise.all([f.callback(raw), f.callback(raw), f.callback(raw)]);
   assert.ok(duplicates.every(r => r.status === 200)); assert.equal(f.items.get("USER#tester/PROFILE").coins.N, "110");
   const tickets = await Promise.all([f.prepareNative(), f.prepareNative(), f.prepareNative()]);
-  const more = await Promise.all(tickets.map(t => f.callback(f.query(t.data))));
-  assert.equal(more.filter(r => r.status === 200).length, 2); assert.equal(more.filter(r => r.status === 429).length, 1);
-  assert.equal(f.items.get("USER#tester/PROFILE").coins.N, "130");
-  const receipt = tickets.find((_, i) => more[i].status === 429).data;
-  assert.equal((await f.callback(f.query(receipt, { transaction_id: `txn:${ticket.binding}` }))).data.duplicate, true);
-  assert.equal(f.items.get("USER#tester/PROFILE").coins.N, "130");
+  assert.deepEqual(tickets.map(r => r.status).sort(), [201, 409, 409]);
+  const next = tickets.find(r => r.status === 201).data;
+  assert.equal((await f.statusNative()).data.pendingClaimId, next.providerEventId);
+  assert.equal((await f.callback(f.query(next, { transaction_id: `txn:${ticket.binding}` }))).status, 403);
+  assert.equal((await f.callback(f.query(next))).data.coins, 120);
+  assert.equal((await f.callback(f.query((await f.prepareNative()).data))).data.coins, 130);
+  assert.equal((await f.prepareNative()).status, 429);
 });
 
 test("Premium blocks prepare and SSV, including a subscription race; unknown/disabled backend fails closed", async () => {
@@ -289,12 +506,12 @@ test("Premium blocks prepare and SSV, including a subscription race; unknown/dis
   assert.equal((await setup({ env: "prod", envVars }).prepareNative()).status, 503);
 });
 
-test("signed callbacks retain authoritative profile-local rollover and provider-key cache expires within 24h", async () => {
-  const f = setup(); f.setNow("2026-10-09T03:59:00Z");
-  for (let i = 0; i < 3; i++) { const ticket = (await f.prepareNative()).data; assert.equal((await f.callback(f.query(ticket, { timestamp: String(Date.parse("2026-10-09T03:59:00Z")) }))).status, 200); }
+test("signed callbacks retain authoritative UTC rollover and provider-key cache expires within 24h", async () => {
+  const f = setup(); f.setNow("2026-10-08T23:59:00Z");
+  for (let i = 0; i < 3; i++) { const ticket = (await f.prepareNative()).data; assert.equal((await f.callback(f.query(ticket, { timestamp: String(Date.parse("2026-10-08T23:59:00Z")) }))).status, 200); }
   assert.equal((await f.statusNative()).data.rewardedAdsRemainingToday, 0);
   assert.equal(f.keyCalls.length, 1);
-  f.setNow("2026-10-09T04:00:00Z"); assert.equal((await f.statusNative()).data.rewardedAdsRemainingToday, 3);
+  f.setNow("2026-10-09T00:00:00Z"); assert.equal((await f.statusNative()).data.rewardedAdsRemainingToday, 3);
   f.setNow("2026-10-09T10:00:00Z");
   const ticket = (await f.prepareNative()).data;
   assert.equal((await f.callback(f.query(ticket, { timestamp: String(Date.parse("2026-10-09T10:00:00Z")) }))).status, 200);
@@ -399,6 +616,11 @@ test("PROD, other environments and missing ENVIRONMENT_NAME emit no DEV diagnost
   const logs = captureDiagnostics(t);
   for (const environment of ["prod", "production", "test", "DEV", undefined]) {
     const f = setup({ envVars: { ...envVars, ADMOB_LIVE_ENABLED: "true", ENVIRONMENT_NAME: environment } });
+    if (environment !== "prod") {
+      assert.equal((await f.prepareNative()).status, 503);
+      assert.equal(f.writes.length, 0);
+      continue;
+    }
     const ticket = (await f.prepareNative()).data;
     assert.equal((await f.statusNative(ticket.providerEventId)).data.claimStatus, "READY");
     const raw = f.query(ticket);
@@ -494,7 +716,10 @@ test("DEV distinguishes format, GCM authentication, JSON, required-field and tim
       { ...claim, binding: undefined }, { ...claim, binding: 42 }].map(value =>
       [encryptedClaim(JSON.stringify(value)), "CLAIM_REQUIRED_FIELD_MISSING"]),
     ...[undefined, "1760000000000", 1.5, null].map(expires =>
-      [encryptedClaim(JSON.stringify({ ...claim, expires })), "CLAIM_TIMESTAMP_INVALID"])
+      [encryptedClaim(JSON.stringify({ ...claim, expires })), "CLAIM_TIMESTAMP_INVALID"]),
+    // JSON.parse accepts exponent overflow as Infinity; JSON.stringify would turn it into null.
+    ...["1e309", "-1e309"].map(expires =>
+      [encryptedClaim(`{"userId":"tester","binding":${JSON.stringify(ticket.binding)},"expires":${expires}}`), "CLAIM_TIMESTAMP_INVALID"])
   ];
   const before = structuredClone([...f.items]), calls = f.calls.length, writes = f.writes.length;
   for (const [custom_data, reason] of cases) {
@@ -533,6 +758,19 @@ test("DEV identifies each prepared receipt rejection without changing stored rew
   }
 });
 
+test("missing, malformed or nonfinite READY receipt expiry cannot grant a signed reward", async () => {
+  for (const expiresAt of [undefined, {}, ...["", "not-a-date", "zzz", "NaN", "Infinity", "-Infinity",
+    "+999999-01-01T00:00:00.000Z"].map(S => ({ S }))]) {
+    const f = setup(), ticket = (await f.prepareNative()).data;
+    const receipt = [...f.items.values()].find(item => item.providerEventId?.S === ticket.providerEventId);
+    if (expiresAt) receipt.expiresAt = expiresAt; else delete receipt.expiresAt;
+    const before = structuredClone([...f.items]), writes = f.writes.length;
+    assert.equal((await f.callback(f.query(ticket))).status, 403);
+    assert.deepEqual([...f.items], before);
+    assert.equal(f.writes.length, writes);
+  }
+});
+
 test("claim expiry rejects READY receipts but GRANTED replay remains idempotent after expiry", async t => {
   const logs = captureDiagnostics(t), f = setup(), ticket = (await f.prepareNative()).data;
   // Leave the stored receipt unexpired to isolate the encrypted claim's expiry branch.
@@ -560,4 +798,90 @@ test("platform is inferred from the prepared unit and iOS callbacks cannot subst
   assert.deepEqual(logs.find(log => log.event === "admob_ssv.claim_rejected"),
     { event: "admob_ssv.claim_rejected", stage: "ad-unit", reason: "CLAIM_AD_UNIT_INVALID" });
   assert.equal((await f.callback(f.query(ticket, { ad_unit: iosUnit.split("/")[1] }))).data.coins, 110);
+});
+
+test("interrupted session survives midnight, expires without credit and cannot replace its successor", async () => {
+  const f = setup({ timeZone: "Pacific/Kiritimati" });
+  f.setNow("2026-10-08T23:59:00Z");
+  const first = (await f.prepareNative()).data;
+  assert.equal(first.rewardCoins, 10);
+  f.setNow("2026-10-09T00:00:00Z");
+  assert.equal((await f.prepareNative()).status, 409);
+  assert.equal((await f.statusNative()).data.pendingClaimId, first.providerEventId);
+  f.setNow("2026-10-09T00:10:00Z");
+  const next = (await f.prepareNative()).data;
+  const timestamp = String(Date.parse("2026-10-09T00:10:00Z"));
+  assert.equal((await f.callback(f.query(first, { timestamp }))).status, 403);
+  assert.equal((await f.callback(f.query(next, { timestamp, reward_amount: "2" }))).status, 403);
+  assert.equal((await f.statusNative()).data.coins, 100);
+  f.setNow("2026-10-09T00:14:00Z");
+  assert.equal((await f.callback(f.query(next, { timestamp }))).status, 200);
+  const state = (await f.statusNative()).data;
+  assert.equal(state.lastGrantId, next.providerEventId);
+  assert.equal(state.coins, 110);
+  assert.equal(state.rewardedAdsRemainingToday, 2);
+  assert.equal(state.timeZone, "UTC");
+});
+
+test("unresolved entitlement, disabled DEV and failed transaction cannot credit", async t => {
+  captureDiagnostics(t);
+  assert.equal((await setup({ enabled: "false" }).prepareNative()).status, 503);
+  const f = setup(), ticket = (await f.prepareNative()).data;
+  f.beforeCommit(() => { throw new Error("unavailable"); });
+  assert.equal((await f.callback(f.query(ticket))).status, 500);
+  assert.equal((await f.statusNative()).data.coins, 100);
+  f.setPremium();
+  f.items.get("USER#tester/ENTITLEMENTS").subscriptionStatus.S = "UNKNOWN";
+  assert.equal((await f.callback(f.query(ticket))).status, 503);
+  assert.equal(f.writes.length, 1);
+});
+
+test("SSV committing during a status poll returns the settled balance and allowance", async () => {
+  const f = setup(), ticket = (await f.prepareNative()).data;
+  f.beforeReceiptRead(async () => assert.equal((await f.callback(f.query(ticket))).status, 200));
+  const result = (await f.statusNative(ticket.providerEventId)).data;
+  assert.equal(result.claimStatus, "GRANTED");
+  assert.equal(result.coins, 110);
+  assert.equal(result.rewardedAdsRemainingToday, 2);
+});
+
+test("signed grants preserve XP and reset only the allowance at UTC midnight", async () => {
+  const f = setup({ timeZone: "America/New_York" });
+  for (const [time, balance, used] of [["2026-10-08T23:59:59Z", 110, 1], ["2026-10-09T00:00:00Z", 120, 1]]) {
+    f.setNow(time);
+    const ticket = (await f.prepareNative()).data;
+    assert.equal(ticket.rewardCoins, 10);
+    const raw = f.query(ticket, { timestamp: String(Date.parse(time)) });
+    assert.equal((await f.callback(raw)).data.coins, balance);
+    assert.equal((await f.callback(raw)).data.duplicate, true);
+    const state = (await f.statusNative()).data;
+    assert.equal(state.date, time.slice(0, 10));
+    assert.equal(state.rewardedAdsUsedToday, used);
+    assert.equal(state.coins, balance);
+    assert.equal(f.items.get("USER#tester/PROFILE").xp.N, "350");
+  }
+});
+
+test("a legacy two-coin receipt cannot be upgraded by a ten-coin callback", async () => {
+  const f = setup(), ticket = (await f.prepareNative()).data;
+  const receipt = [...f.items.values()].find(item => item.providerEventId?.S === ticket.providerEventId);
+  assert.equal(receipt.rewardCoins.N, "10");
+  receipt.rewardCoins.N = "2";
+  const before = structuredClone([...f.items]);
+  for (const reward_amount of ["2", "10"]) {
+    assert.equal((await f.callback(f.query(ticket, { reward_amount }))).status, 403);
+  }
+  assert.deepEqual([...f.items], before);
+});
+
+test("malformed entitlement at settlement denies the signed ten-coin grant", async () => {
+  for (const change of [{ plan: { S: "UNKNOWN" } }, { subscriptionStatus: { S: "CANCELED" } },
+    { expiresAt: { S: "2026-02-30T00:00:00Z" } }]) {
+    const f = setup(), ticket = (await f.prepareNative()).data;
+    f.setPremium();
+    Object.assign(f.items.get("USER#tester/ENTITLEMENTS"), change);
+    const before = structuredClone([...f.items]);
+    assert.equal((await f.callback(f.query(ticket))).status, 503);
+    assert.deepEqual([...f.items], before);
+  }
 });

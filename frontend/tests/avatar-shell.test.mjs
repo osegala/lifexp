@@ -149,7 +149,9 @@ test("wardrobe actions expose equipped/locked/pending states without changing ow
   const restricted = find(render(locked), "UiPressable")[0]; assert.equal(restricted.props.disabled, true); assert.equal(restricted.props.accessibilityLabel, "Locked: locked");
   assert.equal(find(render(locked, { previewMode: true }), "UiPressable")[0].props.disabled, false);
   assert.equal(find(render(owned, { loading: true }), "UiPressable")[0].props.accessibilityState.busy, true);
-  assert.equal(find(render(cosmetics[0]), "UiPressable")[0].props.accessibilityLabel.startsWith("Selected:"), true);
+  const hairAction = find(render(cosmetics[0]), "UiPressable")[0];
+  assert.equal(hairAction.props.accessibilityLabel.startsWith("Unequip:"), true);
+  hairAction.props.onPress(); assert.equal(selected, cosmetics[0]);
 });
 
 test("appearance styling is opt-in; all palettes, labels and selected radio IDs remain unchanged", () => {
@@ -174,10 +176,11 @@ test("appearance styling is opt-in; all palettes, labels and selected radio IDs 
 });
 
 async function controller({ dev = false, failPost = false, failRead = false, cache = memoryCache().cache, get, autoFocus = true, patch, premium = false, post } = {}) {
-  const h = hooks(), calls = []; let focus;
+  const h = hooks(), calls = [], feedback = []; let focus;
   let state = { items: owned.map(item => ({ ...item })), equipped: { ...equipped } };
   let blockedRead = failRead;
   const Component = load("../app/(tabs)/avatar.tsx", { react: h.react, "react-native": { Alert: { alert() {} } },
+    "../../src/context/GameFeedbackContext": { useGameFeedback: () => ({ selection() {}, confirmed: (...event) => feedback.push(event), action: effect => feedback.push(["action", [effect]]) }) },
     "expo-router": { useFocusEffect: fn => { focus = fn; } }, "../../src/api/client": { apiError, api: {
       get: async route => { calls.push(["GET", route]); if (get) return { data: await get(route) }; if (blockedRead && route === apiRoutes.inventory) throw new Error("offline"); return { data: route === apiRoutes.shop ? shop : route === apiRoutes.me ? profile : state }; },
       post: async (route, body) => { calls.push(["POST", route, body]); if (failPost) throw new Error("offline"); if (post) return post(route, body);
@@ -193,7 +196,7 @@ async function controller({ dev = false, failPost = false, failRead = false, cac
   }, dev);
   const render = () => h.render(Component);
   render(); if (autoFocus) { focus(); await tick(); }
-  return { render, calls, focus: () => focus(), state: () => state, failRead: value => { blockedRead = value; } };
+  return { render, calls, feedback, focus: () => focus(), state: () => state, failRead: value => { blockedRead = value; } };
 }
 
 test("owned background equip/unequip keeps exact API payloads and propagates the same authoritative scene to Home", async () => {
@@ -326,4 +329,20 @@ test("a Premium claim finishing after account clear cannot send equip or repopul
   await cache.clearUser("local"); reply.resolve({ purchased: true }); await action;
   assert.equal(ui.calls.filter(([method]) => method === "POST").length, 1);
   assert.equal(cache.peek("local", "inventory"), null);
+});
+
+test("equipment sound waits for server confirmation, never failed/retried reads or a stale-account callback", async () => {
+  const failed = await controller({ failPost: true });
+  await failed.render().props.onEquip(cosmetics.find(c => c.id === "garden"));
+  assert.deepEqual(failed.feedback, []);
+  const response = deferred(), cache = memoryCache().cache;
+  const pending = await controller({ cache, post: () => response.promise });
+  const operation = pending.render().props.onEquip(cosmetics.find(c => c.id === "garden"));
+  assert.deepEqual(pending.feedback, []);
+  response.resolve({}); await operation;
+  assert.equal(pending.feedback.length, 1); assert.deepEqual(pending.feedback[0][1], ["equip"]);
+  pending.render(); pending.render(); assert.equal(pending.feedback.length, 1);
+  const late = deferred(); const old = await controller({ cache, post: () => late.promise });
+  const stale = old.render().props.onEquip(cosmetics.find(c => c.id === "garden"));
+  await cache.clearUser("local"); late.resolve({}); await stale; assert.deepEqual(old.feedback, []);
 });

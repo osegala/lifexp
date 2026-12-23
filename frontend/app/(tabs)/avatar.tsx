@@ -1,3 +1,4 @@
+import { useGameFeedback } from "../../src/context/GameFeedbackContext";
 import { showGameNotice } from "../../src/feedback/notices";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useRef, useState } from "react";
@@ -55,6 +56,7 @@ const AVATAR_SLOT: Record<CosmeticType, keyof Pick<Avatar,
 };
 
 export default function AvatarScreen() {
+  const gameFeedback = useGameFeedback();
   const { user, refreshEntitlements } = useAuth();
   const entitlement = useEntitlements();
   const userId = user?.id;
@@ -155,22 +157,23 @@ export default function AvatarScreen() {
   }
 
   const updateAppearance = useCallback((patch: Partial<AvatarAppearance>) => {
+    gameFeedback.selection();
     keepDraft.current = true;
     setAppearanceSaveError("");
     setAvatar((current) => current ? {
       ...current,
       ...(patch.bodyType ? { bodyType: patch.bodyType } : {}),
-      ...(patch.hairId ? { equippedHairId: patch.hairId } : {}),
+      ...("hairId" in patch ? { equippedHairId: patch.hairId ?? null } : {}),
       ...(patch.skinColorId ? { skinColorId: patch.skinColorId } : {}),
       ...(patch.hairColorId ? { hairColorId: patch.hairColorId } : {}),
       ...(patch.eyeColorId ? { eyeColorId: patch.eyeColorId } : {}),
     } : current);
-    if (patch.hairId) {
+    if ("hairId" in patch) {
       setCosmetics((current) => current.map((item) => item.type === "HAIR"
         ? { ...item, equipped: item.id === patch.hairId }
         : item));
     }
-  }, []);
+  }, [gameFeedback]);
 
   const toggleCosmetic = useCallback(async (cosmetic: Cosmetic) => {
     if (CAN_PREVIEW_ALL_COSMETICS && previewAllCosmetics) {
@@ -186,7 +189,7 @@ export default function AvatarScreen() {
       setLoadingId(cosmetic.id);
       setEquipmentError("");
       if (cosmetic.type === "HAIR") {
-        updateAppearance({ hairId: String(cosmetic.id) });
+        updateAppearance({ hairId: cosmetic.equipped ? null : String(cosmetic.id) });
         return;
       }
       if (userId == null) return;
@@ -206,6 +209,7 @@ export default function AvatarScreen() {
         config,
       );
       if (!accountCurrent()) return;
+      gameFeedback.action("equip");
       playerCache.invalidate(userId, claim ? undefined : ["inventory", "shop"]);
       await loadAvatarData();
     } catch (error) {
@@ -223,7 +227,7 @@ export default function AvatarScreen() {
     } finally {
       setLoadingId(null); setRefreshing(false);
     }
-  }, [previewAllCosmetics, previewCosmetic, updateAppearance, loadAvatarData, userId, entitlement.loading, entitlement.premium, refreshEntitlements]);
+  }, [gameFeedback, previewAllCosmetics, previewCosmetic, updateAppearance, loadAvatarData, userId, entitlement.loading, entitlement.premium, refreshEntitlements]);
 
   async function saveAppearance() {
     if (!user || !draftAppearance || !appearanceDirty || savingAppearance) return;
@@ -250,6 +254,7 @@ export default function AvatarScreen() {
       } : current);
       await setLocalAppearance(user.id, persisted);
       setEditingAppearance(false);
+      gameFeedback.action("equip");
       showGameNotice("Appearance saved", "Your appearance is saved.", "success");
     } catch (error) {
       const failure = apiError(error, "Could not save your appearance. Please try again.");
@@ -282,7 +287,7 @@ export default function AvatarScreen() {
 
   const draftAppearance = avatar ? normalizeAppearance({
     bodyType: avatar.bodyType,
-    hairId: typeof avatar.equippedHairId === "string" ? avatar.equippedHairId : undefined,
+    hairId: typeof avatar.equippedHairId === "string" ? avatar.equippedHairId : null,
     skinColorId: avatar.skinColorId,
     hairColorId: avatar.hairColorId,
     eyeColorId: avatar.eyeColorId,

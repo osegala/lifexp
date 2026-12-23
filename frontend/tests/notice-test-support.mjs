@@ -2,7 +2,9 @@ import { memoryCache } from "./cache-test-support.mjs";
 import * as runtime from "react/jsx-runtime";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
+import * as displayNames from "../src/profile/displayName.ts";
 import * as timeZone from "../src/utils/timeZone.ts";
+import * as completionTrace from "../src/feedback/completionTrace.ts";
 
 const sceneCode = ts.transpileModule(readFileSync(new URL("../src/avatar/scene.ts", import.meta.url), "utf8"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS },
@@ -20,12 +22,23 @@ export function avatarSceneForTest(resolveEquipped) {
 // Contract seam for screen/controller tests; GameNotice itself is tested separately.
 const propsFor = (type, props) => type === "GameNotice" ? { ...props,
   accessibilityRole: props.variant === "error" ? "alert" : undefined,
-  children: [props.title, props.message, props.children] } : props;
+  children: [props.title, props.message, props.children] } : type === "ResourcePill" ? { ...props, children: props.value }
+    : type === "BadgePill" ? { ...props, children: props.label } : props;
 export const noticeJsxRuntime = { ...runtime,
   jsx: (type, props, key) => runtime.jsx(type, propsFor(type, props), key),
   jsxs: (type, props, key) => runtime.jsxs(type, propsFor(type, props), key),
 };
 export function noticeImport(id, imports) {
+  if (id.endsWith("/TaskCreateModal") && !(id in imports)) return "TaskCreateModal";
+  if (id.endsWith("/feedback/completionTrace")) return completionTrace;
+  if (id.endsWith("/profile/displayName") && !(id in imports)) return displayNames;
+  if (id.endsWith("/components/FeedbackSettings") && !(id in imports)) return "FeedbackSettings";
+  if (id.endsWith("/context/GameFeedbackContext") || id === "./GameFeedbackContext") {
+    if (!(id in imports)) return { GameFeedbackProvider: "GameFeedbackProvider",
+      useInteractionFeedback: () => () => {},
+      useGameFeedback: () => ({ selection() {}, interaction() {}, failure() {}, acknowledge() {}, presented() {}, newAccountDefaults: async () => {}, confirmed() {}, action() {} }) };
+  }
+  if (id.endsWith("/components/LegalLinks") && !(id in imports)) return "LegalLinks";
   if (id.endsWith("/entitlements/useEntitlements") && !(id in imports)) return { useEntitlements: () => ({ loading: false, premium: false }) };
   if (id.endsWith("/cache/playerData") && !(id in imports)) return { playerCache: memoryCache().cache };
   if (id.endsWith("/utils/timeZone")) return timeZone;

@@ -11,7 +11,7 @@ import * as inventory from "../src/avatar/inventory.ts";
 import * as theme from "../src/theme/theme.ts";
 import { apiError } from "../src/api/errors.ts";
 import { validateProfilePatch } from "../../backend/functions/update-me/logic.mjs";
-import { APPEARANCE_VALUES } from "../../backend/layers/api-shared/nodejs/appearance.mjs";
+import { APPEARANCE_VALUES } from "../../backend/functions/update-me/appearance.mjs";
 
 import { memoryCache, deferred, profile as cacheProfile, inventory as emptyInventory } from "./cache-test-support.mjs";
 import { SupersededCacheRead } from "../src/cache/PlayerCache.ts";
@@ -188,6 +188,27 @@ test("every skin tone saves through the existing profile contract and survives r
   assert.ok(ui.cached.every(({ id }) => id === "test-user"));
 });
 
+test("equipped hair toggles to bald, persists in profile and cold cache, and can be equipped again", async () => {
+  const player = memoryCache();
+  const ui = await screen({ player: player.cache, validatePatch: patch => validateProfilePatch(patch, APPEARANCE_VALUES),
+    post: () => assert.fail("built-in appearance choices must not call inventory purchase/equip/unequip") });
+  const hairId = ui.view().avatar.equippedHairId;
+  await ui.view().onEquip({ id: hairId, type: "HAIR", unlocked: true, equipped: true });
+  assert.equal(ui.view().avatar.equippedHairId, null);
+  ui.press("Edit Appearance"); assert.equal(ui.editor().appearance.hairId, null);
+  ui.pressSave(); await new Promise(setImmediate);
+  assert.equal(ui.patches.at(-1).value.hairId, null);
+  assert.equal(ui.cached.at(-1).value.hairId, null);
+  const restarted = memoryCache("test", player.values).cache; await restarted.hydrateUser("test-user");
+  const cold = await screen({ player: restarted, read: async () => { throw Error("offline"); } });
+  assert.equal(cold.initial.avatar.equippedHairId, null);
+  assert.equal(cold.view().avatar.equippedHairId, null);
+  ui.press("Edit Appearance"); assert.equal(ui.editor().appearance.hairId, null);
+  ui.editor().onChange({ hairId }); ui.pressSave(); await new Promise(setImmediate);
+  assert.equal(ui.patches.at(-1).value.hairId, hairId);
+  assert.equal(ui.view().avatar.equippedHairId, hairId);
+});
+
 test("skin swatches retain saved IDs, inclusive depth/undertone labels, and accessible selection", () => {
   const colors = appearance.SKIN_COLORS;
   assert.deepEqual(colors.map(({ id }) => id), Array.from({ length: 16 }, (_, index) => `skin_${String(index + 1).padStart(2, "0")}`));
@@ -296,26 +317,27 @@ test("network save errors stay visible beside Save, preserve the draft, and perm
   assert.equal(ui.editor().dirty, false);
 });
 
-test("hair picker exposes all 20 names, checked state, and 44-point targets", () => {
+test("hair picker exposes free None / Bald and all 20 names with checked state and 44-point targets", () => {
   const Editor = load("../src/components/AppearanceEditor.tsx", {
     "react-native": native, "../avatar/appearance": appearance, "../theme/theme": theme, "./LifeCard": "LifeCard", "./ui/Primitives": { UiPressable: "Pressable" },
   });
-  for (const hairId of appearance.HAIR_STYLE_IDS) {
+  for (const hairId of [null, ...appearance.HAIR_STYLE_IDS]) {
     const changes = [];
     const tree = Editor({ appearance: { ...appearance.DEFAULT_APPEARANCE, hairId }, onChange: patch => changes.push(patch) });
     const group = nodes(tree).find(node => node.props.accessibilityLabel === "Hair style");
     const radios = nodes(group).filter(node => node.props.accessibilityRole === "radio");
-    assert.equal(radios.length, 20);
+    assert.equal(radios.length, 21);
     assert.equal(radios.filter(node => node.props.accessibilityState.checked).length, 1);
     const selected = radios.find(node => node.props["aria-checked"]);
-    assert.equal(selected.key, hairId);
+    assert.equal(selected.key, hairId ?? "none");
+    if (hairId === null) assert.match(selected.props.accessibilityLabel, /None \/ Bald/);
     assert.equal(selected.props.accessibilityLabel, `Hair style: ${text(selected)}`);
     assert.ok(nodes(tree).some(node => node.props.accessibilityLiveRegion === "polite" && text(node) === text(selected)));
     for (const radio of radios) {
       assert.ok(radio.props.style({ pressed: false })[0].minHeight >= 44);
       radio.props.onPress();
     }
-    assert.deepEqual(changes, appearance.HAIR_STYLE_IDS.map(hairId => ({ hairId })));
+    assert.deepEqual(changes, [null, ...appearance.HAIR_STYLE_IDS].map(hairId => ({ hairId })));
   }
 });
 

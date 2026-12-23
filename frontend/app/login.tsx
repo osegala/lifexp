@@ -2,6 +2,8 @@ import { router } from "expo-router";
 import { useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import AuthFrame from "../src/components/ui/AuthFrame";
+import LegalLinks from "../src/components/LegalLinks";
+import PasswordRecovery from "../src/components/PasswordRecovery";
 import { PrimaryButton, SecondaryButton } from "../src/components/ui/Buttons";
 import LifeInput from "../src/components/LifeInput";
 import { useAuth } from "../src/context/AuthContext";
@@ -15,6 +17,7 @@ export default function LoginScreen() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [recovering, setRecovering] = useState(false);
 
   async function handleLogin() {
     if (!email.trim() || !password) {
@@ -33,6 +36,8 @@ export default function LoginScreen() {
       setLoading(false);
     }
   }
+
+  if (recovering) return <PasswordRecovery initialEmail={email} onBack={() => { setPassword(""); setError(""); setRecovering(false); }} />;
 
   return <AuthFrame title="Welcome back" subtitle="Your next small step is waiting.">
     <Text style={styles.label}>Email</Text>
@@ -72,12 +77,18 @@ export default function LoginScreen() {
         disabled={loading}
       />
       <SecondaryButton
+        title="Forgot password?"
+        onPress={() => { setPassword(""); setError(""); setRecovering(true); }}
+        disabled={loading}
+      />
+      <SecondaryButton
         framed
         title="Create account"
-        onPress={() => router.push("/register")}
+        onPress={() => router.push("/adventure")}
         disabled={loading}
       />
     </View>
+    <LegalLinks />
   </AuthFrame>;
 }
 

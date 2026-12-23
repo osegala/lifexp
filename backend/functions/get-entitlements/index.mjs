@@ -2,11 +2,11 @@ import {
     DynamoDBClient,
     GetItemCommand
 } from "@aws-sdk/client-dynamodb";
-import { readEntitlement } from "/opt/nodejs/entitlements.mjs";
+import { readResolvedEntitlement } from "./resolved-entitlement.mjs";
+import { readBannerPolicy } from "./banner-policy.mjs";
 import {
     authSubject,
     handleApiError,
-    internalServerError,
     jsonResponse as response,
     requireActivePlayer,
     unauthorized
@@ -27,8 +27,12 @@ export const handler = async (event) => {
     }
 
     try {
-        return response(200, await readEntitlement(client, TABLE_NAME, userId, GetItemCommand));
+        const entitlement = await readResolvedEntitlement(client, TABLE_NAME, userId, GetItemCommand);
+        const bannerAds = await readBannerPolicy(client, TABLE_NAME, GetItemCommand, entitlement, userId, event.headers);
+        const result = response(200, { ...entitlement, bannerAds });
+        result.headers = { ...result.headers, "Cache-Control": "no-store, max-age=0" };
+        return result;
     } catch (error) {
-        return internalServerError("Get entitlements failed", error);
+        return handleApiError(error, "Get entitlements failed");
     }
 };

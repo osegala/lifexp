@@ -9,6 +9,9 @@ import * as inventory from "../src/avatar/inventory.ts";
 import * as layout from "../src/avatar/spriteLayout.ts";
 import { apiError } from "../src/api/errors.ts";
 import { apiRoutes } from "../src/api/routes.ts";
+import { loadSeedItems } from "../../backend/seeds/seed-catalogs.mjs";
+import { buildShopItems } from "../../backend/functions/get-shop/logic.mjs";
+import { planPurchase } from "../../backend/functions/purchase-item/logic.mjs";
 
 import { memoryCache, deferred } from "./cache-test-support.mjs";
 import { SupersededCacheRead } from "../src/cache/PlayerCache.ts";
@@ -57,11 +60,12 @@ function content() {
   const h = hooks(); let dimensions = { width: 390, fontScale: 1 };
   const Content = load("../src/components/ShopContent.tsx", { react: h.react,
     "react-native": { ...native, useWindowDimensions: () => dimensions }, "../theme/theme": theme,
-    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 20 }) },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 20, left: 44, right: 34 }) },
     "../avatar/prefetch": { prefetchShopThumbnails: async () => {} }, "./ui/PageBackground": "Background", "./ShopItemCard": "Card", "./LifeButton": "Button", "./ui/Indicators": indicators, "./ui/Primitives": primitives });
   const defaults = { shop, loading: false, busyId: null, loadError: "", purchaseError: "", entitlement: { loading: false, premium: false },
     onPurchase() {}, onRetry() {}, onPremium() {}, banner: { type: "Banner", props: { placement: "SHOP" } }, rewarded: { type: "Reward", props: {} } };
-  return { render: patch => h.render(() => Content({ ...defaults, ...patch }).props.children), dimensions: value => { dimensions = value; }, defaults };
+  const renderPage = patch => h.render(() => Content({ ...defaults, ...patch }));
+  return { renderPage, render: patch => renderPage(patch).props.children[0], dimensions: value => { dimensions = value; }, defaults };
 }
 
 test("Shop defaults to the server catalog order and filters only actual category values", () => {
@@ -132,7 +136,7 @@ test("insufficient funds, Premium/achievement locks and permanent ownership rema
   assert.doesNotMatch(readFileSync(new URL("../src/components/ShopItemCard.tsx", import.meta.url), "utf8"), /equipped|api\./);
 });
 
-test("Shop has honest loading/error/empty states, actual Coins, Premium navigation and the same footer order", () => {
+test("Shop preserves purchase states and keeps one safe-area banner outside the virtualized list", () => {
   const c = content(); let retried = 0, premium = 0;
   const initial = c.render({ shop: null, loading: true });
   assert.equal(find(initial.props.ListHeaderComponent, "ResourcePill")[0].props.value, "—");
@@ -143,7 +147,13 @@ test("Shop has honest loading/error/empty states, actual Coins, Premium navigati
   const buttons = find(tree.props.ListHeaderComponent, "Button");
   buttons.find(n => n.props.title === "Retry shop").props.onPress(); find(tree.props.ListHeaderComponent, "UiPressable").find(n => n.props.accessibilityLabel === "View Premium").props.onPress();
   assert.equal(retried, 1); assert.equal(premium, 1);
-  assert.deepEqual(tree.props.ListFooterComponent.props.children, [c.defaults.banner, c.defaults.rewarded]);
+  assert.equal(tree.props.ListFooterComponent.props.children, c.defaults.rewarded);
+  const footer = c.renderPage().props.children[1];
+  assert.equal(footer.props.children, c.defaults.banner);
+  assert.deepEqual(footer.props.style, { paddingLeft: 44, paddingRight: 34 });
+  assert.equal(footer.props.style.position, undefined);
+  c.dimensions({ width: 320, fontScale: 2 });
+  assert.equal(c.renderPage().props.children[1].props.children, c.defaults.banner, "grid remounts cannot remount the sibling banner");
   assert.equal(c.render({ shop: { ...shop, items: [] } }).props.ListEmptyComponent.props.title, "No items available");
 });
 
@@ -165,8 +175,9 @@ test("Shop cached previews preserve crop/aspect geometry and leave the original 
 });
 
 async function controller({ get, post = async () => ({}), cache = memoryCache().cache, autoFocus = true }) {
-  const h = hooks(), calls = [], alerts = [], routes = []; let focus, refreshes = 0;
+  const h = hooks(), calls = [], alerts = [], routes = [], feedback = [], failures = []; let focus, refreshes = 0;
   const Screen = load("../app/(tabs)/shop.tsx", { react: h.react, "react-native": { Alert: { alert: (...args) => alerts.push(args) } },
+    "../../src/context/GameFeedbackContext": { useGameFeedback: () => ({ selection() {}, failure: () => failures.push("error"), confirmed: (...event) => feedback.push(event), action: effect => feedback.push(["action", [effect]]) }) },
     "expo-router": { router: { push: route => routes.push(route) }, useFocusEffect: fn => { focus = fn; } },
     "../../src/api/client": { apiError, api: { get: async route => { calls.push(["GET", route]); return { data: await get() }; },
       post: async (route, input) => { calls.push(["POST", route, input]); return { data: await post() }; } } },
@@ -176,7 +187,7 @@ async function controller({ get, post = async () => ({}), cache = memoryCache().
     "../../src/ads/Ads": { BannerAdPlacement: "Banner", RewardedAdButton: "Reward" } });
   const render = () => h.render(Screen);
   render(); if (autoFocus) { focus(); await tick(); }
-  return { render, calls, alerts, routes, focus: () => focus(), refreshes: () => refreshes };
+  return { render, calls, feedback, failures, alerts, routes, focus: () => focus(), refreshes: () => refreshes };
 }
 
 test("purchase waits for the server catalog, sends only itemId and refreshes authoritative ownership/balance", async () => {
@@ -320,4 +331,131 @@ test("cold Shop restores all 34 Premium entries before the backend response and 
   assert.equal(ui.render().props.shop.items.filter(row => row.requiresPremium).length, 34);
   ui.focus(); await tick(); pending.reject(Error("offline")); await tick();
   assert.equal(ui.render().props.shop.items.length, 34); assert.equal(ui.render().props.loading, false);
+});
+
+test("purchase sound requires confirmed purchase; no feedback on failure, pending request, rerender or old-account response", async () => {
+  const failed = await controller({ get: async () => shop, post: async () => { throw new Error("offline"); } });
+  await failed.render().props.onPurchase(shop.items[0]); assert.deepEqual(failed.feedback, []);
+  assert.deepEqual(failed.failures, ["error"]);
+  let resolve; const confirmed = await controller({ get: async () => shop, post: () => new Promise(r => resolve = r) });
+  const operation = confirmed.render().props.onPurchase(shop.items[0]); assert.deepEqual(confirmed.feedback, []);
+  resolve({}); await operation; assert.equal(confirmed.feedback.length, 1);
+  assert.deepEqual(confirmed.feedback[0][1], ["purchase"]); confirmed.render(); assert.equal(confirmed.feedback.length, 1);
+  const cache = memoryCache().cache; let reply;
+  const old = await controller({ cache, get: async () => shop, post: () => new Promise(r => reply = r) });
+  const stale = old.render().props.onPurchase(shop.items[0]); await cache.clearUser("local"); reply({}); await stale;
+  assert.deepEqual(old.feedback, []);
+});
+
+const starterPrices = new Map([
+  ["starter_tunic", 20], ["traveler_trousers", 40], ["guild_boots", 40], ["azure_feather_cap", 40],
+]);
+function starterCatalog() {
+  const rows = loadSeedItems().filter(row => starterPrices.has(row.itemId));
+  assert.equal(rows.length, starterPrices.size);
+  return rows.map(row => ({ ...row, price: starterPrices.get(row.itemId) }));
+}
+
+test("starter preview cards display exactly the backend price and disable insufficient/owned offers", () => {
+  const catalog = starterCatalog();
+  const c = card();
+  for (const row of buildShopItems(catalog, new Set(), new Set(), 100, 1)) {
+    const displayed = find(c.render(row), "ResourcePill")[0].props.value;
+    assert.equal(displayed, row.effectivePrice);
+    assert.equal(displayed, planPurchase(catalog.find(item => item.itemId === row.itemId), { coins: 100, level: 1 }).price);
+  }
+  for (const row of buildShopItems(catalog, new Set(["starter_tunic"]), new Set(), 19, 1)) {
+    assert.equal(row.canPurchase, false);
+    const buy = find(c.render(row), "UiPressable");
+    if (row.owned) assert.equal(buy.length, 0);
+    else assert.equal(buy[0].props.disabled, true);
+  }
+});
+
+test("all four ten-coin activation offers display server prices and preserve affordability/ownership", () => {
+  const ids = new Set(starterPrices.keys());
+  const catalog = loadSeedItems().filter(row => ids.has(row.itemId)).map(row => ({ ...row, price: 10 }));
+  const c = card();
+  assert.equal(catalog.length, 4);
+  for (const coins of [9, 10]) for (const row of buildShopItems(catalog, new Set(), new Set(), coins, 1)) {
+    assert.equal(find(c.render(row), "ResourcePill")[0].props.value, 10);
+    assert.equal(find(c.render(row), "UiPressable")[0].props.disabled, coins < 10);
+    if (coins === 10) assert.equal(planPurchase(catalog.find(item => item.itemId === row.itemId), { coins, level: 1 }).price, 10);
+  }
+  for (const row of buildShopItems(catalog, ids, new Set(), 100, 1)) {
+    assert.equal(row.owned, true); assert.equal(find(c.render(row), "UiPressable").length, 0);
+  }
+});
+
+test("a legacy cached higher-price offer sends only itemId and refreshes to the lower server cost", async () => {
+  const oldItem = item("guild_boots", { price: 50, effectivePrice: 50 });
+  let current = { player: { level: 1, coins: 100 }, items: [oldItem] };
+  const ui = await controller({ get: async () => current, post: async () => {
+    const catalog = starterCatalog().find(row => row.itemId === oldItem.itemId);
+    const receipt = planPurchase(catalog, { coins: 100, level: 1 });
+    current = { player: { level: 1, coins: receipt.remainingCoins }, items: [{ ...oldItem, price: receipt.price, effectivePrice: receipt.price, owned: true, canPurchase: false, status: "OWNED" }] };
+    return { purchased: true, item: { price: receipt.price }, player: { coins: receipt.remainingCoins } };
+  } });
+  assert.equal(ui.render().props.shop.items[0].effectivePrice, 50);
+  await ui.render().props.onPurchase(oldItem);
+  assert.deepEqual(ui.calls.find(([method]) => method === "POST"), ["POST", apiRoutes.shopPurchase, { itemId: oldItem.itemId }]);
+  assert.equal(ui.render().props.shop.player.coins, 60); assert.equal(ui.render().props.shop.items[0].effectivePrice, 40); assert.equal(ui.render().props.shop.items[0].owned, true);
+});
+
+for (const price of [10, 40, 80]) {
+  test(`purchase conflict refreshes the ${price}-coin offer without a debit, celebration or automatic repurchase`, async () => {
+    const oldItem = item("guild_boots", { price: 50, effectivePrice: 50 });
+    let current = { player: { level: 1, coins: 100 }, items: [oldItem] }, posts = 0;
+    const ui = await controller({ get: async () => current, post: async () => {
+      if (++posts === 1) {
+        current = { ...current, items: [{ ...oldItem, price, effectivePrice: price }] };
+        throw { response: { status: 409, data: { error: { code: "PURCHASE_CONFLICT", message: "The shop changed. Refresh the shop and try again." } } } };
+      }
+      current = { player: { level: 1, coins: 100 - price }, items: [{ ...current.items[0], owned: true, canPurchase: false }] };
+      return { purchased: true };
+    } });
+    await ui.render().props.onPurchase(oldItem);
+    assert.equal(ui.render().props.shop.items[0].effectivePrice, price);
+    assert.equal(ui.render().props.shop.player.coins, 100); assert.deepEqual(ui.feedback, []);
+    assert.match(ui.render().props.purchaseError, /refresh/i); assert.equal(posts, 1);
+    assert.equal(ui.calls.filter(([method]) => method === "GET").length, 2);
+    await ui.render().props.onPurchase(ui.render().props.shop.items[0]);
+    assert.equal(posts, 2); assert.equal(ui.render().props.shop.player.coins, 100 - price);
+    assert.deepEqual(ui.feedback, [["action", ["purchase"]]]);
+    assert.ok(ui.calls.filter(([method]) => method === "POST").every(call => JSON.stringify(call[2]) === '{"itemId":"guild_boots"}'));
+  });
+}
+
+test("a conflict with a failed catalog refresh keeps confirmed balances, exposes Retry and never retries the purchase", async () => {
+  let offline = false;
+  const ui = await controller({ get: async () => { if (offline) throw new Error("offline"); return shop; }, post: async () => {
+    offline = true;
+    throw { response: { status: 409, data: { error: { code: "PURCHASE_CONFLICT", message: "Refresh the shop and try again." } } } };
+  } });
+  await ui.render().props.onPurchase(shop.items[0]);
+  assert.equal(ui.render().props.shop.player.coins, 481); assert.match(ui.render().props.loadError, /load the shop/i);
+  assert.match(ui.render().props.purchaseError, /refresh/i); assert.deepEqual(ui.feedback, []);
+  assert.equal(ui.calls.filter(([method]) => method === "POST").length, 1);
+  offline = false; ui.render().props.onRetry(); await tick(); assert.equal(ui.render().props.loadError, "");
+});
+
+test("a late conflict after logout does not refresh or show another account's purchase error", async () => {
+  const { cache } = memoryCache(); let reject;
+  const ui = await controller({ cache, get: async () => shop, post: () => new Promise((_, fail) => { reject = fail; }) });
+  const pending = ui.render().props.onPurchase(shop.items[0]);
+  await cache.clearUser("local");
+  reject({ response: { status: 409, data: { error: { code: "PURCHASE_CONFLICT", message: "Refresh" } } } });
+  await pending;
+  assert.equal(ui.calls.filter(([method]) => method === "GET").length, 1);
+  assert.equal(ui.render().props.purchaseError, ""); assert.deepEqual(ui.alerts, []); assert.deepEqual(ui.feedback, []);
+});
+
+test("logout during conflict refresh suppresses the late purchase notice", async () => {
+  const { cache } = memoryCache(), reply = deferred(); let reads = 0;
+  const ui = await controller({ cache, get: async () => ++reads === 1 ? shop : reply.promise, post: async () => {
+    throw { response: { status: 409, data: { error: { code: "PURCHASE_CONFLICT", message: "Refresh" } } } };
+  } });
+  const pending = ui.render().props.onPurchase(shop.items[0]); await tick();
+  assert.equal(reads, 2); await cache.clearUser("local"); reply.resolve(shop); await pending;
+  assert.equal(ui.render().props.purchaseError, ""); assert.deepEqual(ui.alerts, []); assert.deepEqual(ui.feedback, []);
 });

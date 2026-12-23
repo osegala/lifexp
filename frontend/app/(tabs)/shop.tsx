@@ -1,3 +1,4 @@
+import { useGameFeedback } from "../../src/context/GameFeedbackContext";
 import { showGameNotice } from "../../src/feedback/notices";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useRef, useState } from "react";
@@ -13,6 +14,7 @@ import { playerCache } from "../../src/cache/playerData";
 import { SupersededCacheRead } from "../../src/cache/PlayerCache";
 
 export default function ShopScreen() {
+  const gameFeedback = useGameFeedback();
   const { user, refreshUser } = useAuth();
   const userId = user?.id;
   const [shop, setShop] = useState(() => userId == null ? null : playerCache.peek(userId, "shop"));
@@ -64,30 +66,37 @@ export default function ShopScreen() {
 
   const purchase = useCallback(async (item: ShopItem) => {
     if (userId == null) return;
+    const current = playerCache.accountCurrent(userId);
     try {
       setBusyId(item.itemId);
       setPurchaseError("");
       loadVersion.current++;
       playerCache.invalidate(userId);
-      const current = playerCache.accountCurrent(userId);
       await api.post(apiRoutes.shopPurchase, { itemId: item.itemId }, { expectedUserId: String(userId) } as AxiosRequestConfig);
       if (!current()) return;
+      gameFeedback.action("purchase");
       // Re-read server purchase flags, ownership and balance; never calculate them locally.
       playerCache.invalidate(userId);
       await loadShop();
     } catch (error) {
+      if (!current()) return;
+      gameFeedback.failure();
       const failure = apiError(error, "Could not purchase this item.");
       if (failure.code === "PREMIUM_REQUIRED") {
         await refreshUser();
+      }
+      if (failure.code === "PREMIUM_REQUIRED" || failure.code === "PURCHASE_CONFLICT") {
+        playerCache.invalidate(userId, ["shop", "profile"]);
         await loadShop();
       }
+      if (!current()) return;
       const message = failure.message;
       setPurchaseError(message);
       showGameNotice("Shop", message, "error");
     } finally {
       setBusyId(null); setRefreshing(false);
     }
-  }, [loadShop, userId, refreshUser]);
+  }, [gameFeedback, loadShop, userId, refreshUser]);
 
   return <ShopContent shop={shop} entitlement={entitlement} loading={loading} refreshing={refreshing} busyId={busyId}
     loadError={loadError} purchaseError={purchaseError} onPurchase={purchase} onRetry={() => void loadShop()}

@@ -1,7 +1,7 @@
 import { DynamoDBClient, GetItemCommand, TransactWriteItemsCommand } from "@aws-sdk/client-dynamodb";
 import { ApiError, authSubject, handleApiError, jsonResponse, parseJsonBody, requireActivePlayer,
     unauthorized, validateBodyFields, validationError } from "/opt/nodejs/http.mjs";
-import { billingEventKey, entitlementWrite, revenueCatConfig, verifyCustomer, webhookAuthorized } from "./revenuecat.mjs";
+import { billingEventKey, entitlementWrite, revenueCatConfig, revenueCatEventField, sandboxAuthorized, verifyCustomer, webhookAuthorized } from "./revenuecat.mjs";
 
 const client = new DynamoDBClient({});
 const table = process.env.TABLE_NAME;
@@ -36,14 +36,16 @@ export const handler = async event => {
             ids = [id];
         }
         const config = revenueCatConfig(process.env);
-        // TRANSFER may omit environment. Always re-query only the configured provider environment.
-        if (webhook && ((providerEvent.environment !== config.environment.toUpperCase()
+        // Event metadata selects neither the customer policy nor the source of an entitlement grant.
+        const environments = config.environment === "dual" ? ["PRODUCTION", "SANDBOX"] : [config.environment.toUpperCase()];
+        if (webhook && ((!environments.includes(providerEvent.environment)
             && !(providerEvent.type === "TRANSFER" && providerEvent.environment == null))
             || (providerEvent.app_id && !config.products.some(p => p.appId === providerEvent.app_id)))) {
             throw validationError("Billing event environment/app does not match configuration.");
         }
         let result;
         for (const id of ids) {
+            if (providerEvent?.environment === "SANDBOX" && !sandboxAuthorized(id, config)) continue;
             for (let attempt = 0; attempt < 3; attempt++) {
                 if (!await read(key(id, "PROFILE"))) {
                     if (!webhook) throw new ApiError(403, "PROFILE_REQUIRED", "A player profile is required.");
@@ -51,12 +53,13 @@ export const handler = async event => {
                 }
                 const previous = await read(key(id, "ENTITLEMENTS"));
                 if (providerEvent && (await read(billingEventKey(id, providerEvent.id))
-                    || Number(previous?.lastRevenueCatEventAt?.N ?? 0) > providerEvent.event_timestamp_ms)) break;
+                    || Number(previous?.[revenueCatEventField(providerEvent)]?.N ?? 0) > providerEvent.event_timestamp_ms)) break;
                 const now = new Date();
-                result = await verifyCustomer(id, config, now);
+                const verified = await verifyCustomer(id, config, now);
+                result = verified.entitlement;
                 const operations = [
                     { ConditionCheck: { TableName: table, Key: key(id, "PROFILE"), ConditionExpression: "attribute_exists(PK)" } },
-                    entitlementWrite(table, id, result, previous, now, providerEvent),
+                    entitlementWrite(table, id, result, previous, now, providerEvent, verified.environment),
                 ];
                 if (providerEvent) operations.push({ Put: { TableName: table,
                     Item: { ...billingEventKey(id, providerEvent.id), processedAt: { S: now.toISOString() } },

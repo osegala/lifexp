@@ -83,9 +83,11 @@ function useSessionValue() {
     login: session.login,
     register: session.register,
     confirmRegistration: session.confirmRegistration,
+    confirmAccount: session.confirmAccount,
     logout,
     clearDeletedAccountSession,
     refreshUser: session.refreshUser,
+    confirmDisplayName: session.confirmDisplayName,
     refreshEntitlements: session.refreshEntitlements,
     retrySession: session.retrySession,
   }), [snapshot, billing, billingState, dashboardRefreshKey, triggerDashboardRefresh, session, logout, clearDeletedAccountSession]);

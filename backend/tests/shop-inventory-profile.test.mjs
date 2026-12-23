@@ -7,7 +7,7 @@ import { planEquip, EquipError } from "../functions/equip-item/logic.mjs";
 import { planUnequip, UnequipError } from "../functions/unequip-item/logic.mjs";
 import { validateProfilePatch, ProfilePatchError } from "../functions/update-me/logic.mjs";
 import { levelFromXp } from "../layers/api-shared/nodejs/leveling.mjs";
-import { APPEARANCE_VALUES } from "../layers/api-shared/nodejs/appearance.mjs";
+import { APPEARANCE_VALUES } from "../functions/update-me/appearance.mjs";
 
 const catalogItem = {
     itemId: "moon-hat",

@@ -66,7 +66,7 @@ test("task screen uses the SAM task methods and server-owned completion contract
   assert.match(tasks, /api\.get<TasksResponse>\(apiRoutes\.tasks[,)]/);
   assert.match(tasks, /await saveTask\(input, savedTaskId\)/);
   assert.match(read("src/tasks/saveTask.ts"), /api\.post<\{ taskId: string \}>\(apiRoutes\.tasks,/);
-  assert.match(tasks, /api\.post<CompletionResponse>\(apiRoutes\.completeTask\(task\.taskId\), \{\}\)/);
+  assert.match(tasks, /api\.post<CompletionResponse>\(apiRoutes\.completeTask\(task\.taskId\), \{\}, \{ expectedUserId: String\(userId\)/);
   assert.match(tasks, /api\.delete\(apiRoutes\.task\(task\.taskId\)\)/);
   assert.doesNotMatch(tasks, /dueDate|scheduledTime|repeatEndsAt|xpReward\s*:|coinReward\s*:/);
 });
@@ -137,7 +137,7 @@ test("appearance persists through PATCH me and profile settings remain narrowly 
   const session = read("src/auth/session.ts");
   assert.match(setup, /api\.patch<AvatarAppearance>\(apiRoutes\.me, appearance,/);
   assert.match(setup, /<AppearanceEditor[\s\S]*?showSaveButton=\{false\}/);
-  assert.match(profile, /api\.patch<Partial<ProfileResponse>>\(apiRoutes\.me, \{\s*displayName: displayName\.trim\(\),\s*\},/);
+  assert.match(profile, /api\.patch<Partial<ProfileResponse>>\(apiRoutes\.me, \{\s*displayName: validName,\s*\},/);
   assert.doesNotMatch(profile, /setTimeZone|accessibilityLabel="Time zone"/);
   assert.match(profile, /Time zone · Automatic/);
   assert.doesNotMatch(profile, /bodyType|xp\s*:|coins\s*:|worldPoints\s*:/);

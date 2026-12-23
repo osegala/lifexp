@@ -8,7 +8,7 @@ import {
 } from "../functions/complete-task/logic.mjs";
 import { evaluateAchievementAwards } from "../layers/progression-shared/nodejs/achievements.mjs";
 import { levelInfo } from "../layers/api-shared/nodejs/leveling.mjs";
-import { resolveTaskReward } from "../layers/api-shared/nodejs/task-rewards.mjs";
+import { resolveTaskReward } from "../functions/complete-task/task-rewards.mjs";
 
 const today = "2026-09-22";
 const now = "2026-09-22T14:00:00.000Z";
@@ -123,10 +123,10 @@ test("QUICK and BIG completions use canonical rewards, not stored reward fields"
     const big = plan({ task: { taskSize: "BIG", xpReward: 1, coinReward: 1 } });
 
     assert.deepEqual(quick.rewardBreakdown.base, { xp: 10, coins: 1 });
-    assert.deepEqual(big.rewardBreakdown.base, { xp: 75, coins: 10 });
+    assert.deepEqual(big.rewardBreakdown.base, { xp: 75, coins: 12 });
     assert.equal(quick.player.xp, profile.xp + 10);
     assert.equal(big.player.xp, profile.xp + 75);
-    assert.equal(big.player.coins, profile.coins + 10);
+    assert.equal(big.player.coins, profile.coins + 12);
 });
 
 test("completion preserves lifetime XP while resetting the per-level bar with overflow", () => {
@@ -189,12 +189,12 @@ test("building bonuses award floored totals without changing catalog base reward
     });
 
     assert.deepEqual(result.rewardBreakdown, {
-        base: { xp: 75, coins: 10 },
+        base: { xp: 75, coins: 12 },
         bonuses: { xp: 5, coins: 2 },
-        total: { xp: 80, coins: 12 }
+        total: { xp: 80, coins: 14 }
     });
     assert.equal(result.player.xp, profile.xp + 80);
-    assert.equal(result.player.coins, profile.coins + 12);
+    assert.equal(result.player.coins, profile.coins + 14);
     assert.equal(task.xpReward, 100);
     assert.equal(task.coinReward, 20);
     assert.equal(buildCompletionHistory({

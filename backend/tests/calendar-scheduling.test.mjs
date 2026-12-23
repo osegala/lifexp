@@ -3,13 +3,15 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import * as dates from "../layers/api-shared/nodejs/dates.mjs";
-import * as schedule from "../layers/api-shared/nodejs/task-schedule.mjs";
-import * as rules from "../layers/api-shared/nodejs/task-rules.mjs";
+import * as taskHttp from "../functions/get-tasks/http.mjs";
+import * as schedule from "../functions/get-tasks/task-schedule.mjs";
+import * as rules from "../functions/get-tasks/task-rules.mjs";
+import * as occurrences from "../functions/get-tasks/task-occurrences.mjs";
 import * as input from "../layers/api-shared/nodejs/task-input.mjs";
-import * as rewards from "../layers/api-shared/nodejs/task-rewards.mjs";
+import * as rewards from "../functions/get-tasks/task-rewards.mjs";
 import * as http from "../layers/api-shared/nodejs/http.mjs";
 import * as wakeups from "../layers/api-shared/nodejs/notification-wakeup.mjs";
-import { planCompletion } from "../layers/api-shared/nodejs/task-completion.mjs";
+import { planCompletion } from "../functions/complete-task/task-completion.mjs";
 import { levelInfo } from "../layers/api-shared/nodejs/leveling.mjs";
 import * as archive from "../functions/delete-task/logic.mjs";
 
@@ -119,7 +121,7 @@ test("recurrence edits cannot erase same-day duplicate protection or change task
   assert.throws(() => complete(daily, "2026-10-05", { completionExists: true }), { code: "TASK_ALREADY_COMPLETED" });
   const plan = complete(monthly, "2026-03-31", {
     dailyStats: { tasksCompleted: 2, goalRewarded: false }, weeklyStats: { tasksCompleted: 14, goalRewarded: false } });
-  assert.equal(plan.xp, 35); assert.equal(plan.coins, 4); assert.equal(plan.worldPoints, 125);
+  assert.equal(plan.xp, 35); assert.equal(plan.coins, 5); assert.equal(plan.worldPoints, 125);
   assert.equal(plan.createCompletionRecord, true);
 });
 
@@ -160,9 +162,11 @@ function apiFixture() {
   const handlers = {};
   for (const name of ["create-task", "get-tasks", "update-task", "delete-task"]) {
     const imports = { "node:crypto": { createHash, randomUUID }, "@aws-sdk/client-dynamodb": sdk, "./logic.mjs": archive,
-      "/opt/nodejs/http.mjs": http, "/opt/nodejs/task-input.mjs": input, "/opt/nodejs/task-rewards.mjs": rewards,
-      "/opt/nodejs/dates.mjs": dates, "/opt/nodejs/task-schedule.mjs": schedule, "/opt/nodejs/task-rules.mjs": rules };
+      "/opt/nodejs/http.mjs": http, "/opt/nodejs/task-input.mjs": input, "./task-rewards.mjs": rewards,
+      "/opt/nodejs/dates.mjs": dates, "./task-schedule.mjs": schedule, "./task-rules.mjs": rules };
+    imports["./task-occurrences.mjs"] = occurrences;
     imports["/opt/nodejs/notification-wakeup.mjs"] = wakeups;
+    if (name === "get-tasks") imports["./http.mjs"] = taskHttp;
     const source = readFileSync(new URL(`../functions/${name}/index.mjs`, import.meta.url), "utf8")
       .replace(/import\s*\{([^}]+)\}\s*from\s*"([^"]+)";/g, (_, members, path) => `const {${members.replace(/\bas\b/g, ":")}} = imports[${JSON.stringify(path)}];`)
       .replace("export const handler", "const handler");
@@ -217,4 +221,31 @@ test("real recurrence edit/removal keeps completion guards/history and only rese
   assert.equal((await f.call("get-tasks")).tasks.length, 0);
   assert.equal((await f.call("update-task", { repeatType: "DAILY" }, created.taskId)).error.code, "TASK_ARCHIVED");
   assert.equal(stored.bestStreak.N, "12", "archive retains historical streak");
+});
+
+test("inclusive end dates bound daily, weekly and clamped monthly calendars without changing legacy schedules", () => {
+  for (const [rule, last] of [[daily, "2026-10-05"], [weekly, "2026-10-07"], [monthly, "2026-02-28"]]) {
+    const bounded = { ...rule, endDate: last };
+    assert.equal(schedule.scheduledOn(bounded, last), true);
+    assert.equal(schedule.nextScheduledDate(bounded, last), last);
+    assert.equal(schedule.nextScheduledDate(bounded, last, true), null);
+    assert.equal(schedule.scheduledOn(bounded, dates.addDays(last, 1)), false);
+    assert.equal(schedule.nextScheduledDate(bounded, dates.addDays(last, 1)), null);
+    assert.ok(schedule.nextScheduledDate(rule, last, true), "no end date preserves never-ending behavior");
+  }
+});
+
+test("end boundary follows profile dates through DST, zone changes and duplicate reward protection", () => {
+  const task = { ...daily, startDate: "2026-11-01", endDate: "2026-11-01" };
+  for (const instant of ["2026-11-01T05:30:00Z", "2026-11-01T06:30:00Z", "2026-11-02T04:59:00Z"]) {
+    assert.equal(schedule.scheduledOn(task, dates.localDate(new Date(instant), "America/New_York")), true);
+  }
+  const instant = new Date("2026-11-02T04:30:00Z");
+  assert.equal(schedule.scheduledOn(task, dates.localDate(instant, "Asia/Tokyo")), false);
+  assert.equal(schedule.scheduledOn(task, dates.localDate(instant, "America/New_York")), true);
+  assert.equal(schedule.scheduledOn(task, dates.localDate(new Date("2026-11-02T05:00:00Z"), "America/New_York")), false);
+  const completed = complete(task, "2026-11-01");
+  assert.ok(completed);
+  assert.throws(() => complete({ ...task, lastCompletedDate: "2026-11-01" }, "2026-11-01"), { code: "TASK_ALREADY_COMPLETED" });
+  assert.throws(() => complete(task, "2026-11-02"), { code: "TASK_NOT_DUE" });
 });

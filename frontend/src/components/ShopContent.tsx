@@ -48,7 +48,7 @@ export default function ShopContent(props: Props) {
     void prefetchShopThumbnails(viewableItems.filter(token => token.isViewable).map(token => token.item));
   }).current;
 
-  return <PageBackground><FlatList key={`shop-${columns}`} style={styles.screen} contentContainerStyle={[styles.content, { paddingTop: insets.top + ui.spacing.md }]}
+  return <PageBackground><FlatList key={`shop-${columns}`} showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} style={styles.screen} contentContainerStyle={[styles.content, { paddingTop: insets.top + ui.spacing.md }]}
     onViewableItemsChanged={onViewableItemsChanged} data={visible} numColumns={columns} keyExtractor={item => item.itemId} extraData={props.busyId}
     // FlatList counts rows when numColumns > 1. Keep the previous six-preview/four-item bounds.
     initialNumToRender={Math.ceil(INITIAL_SHOP_ITEMS / columns)} maxToRenderPerBatch={Math.ceil(SHOP_BATCH_ITEMS / columns)} windowSize={5}
@@ -83,7 +83,7 @@ export default function ShopContent(props: Props) {
         <ActivityIndicator color={ui.colors.primary} accessibilityLabel="Loading shop" />
         <UiText variant="caption" style={styles.secondary}>{props.shop ? "Refreshing the catalog…" : "Loading the catalog…"}</UiText>
       </View>}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters} accessibilityLabel="Shop categories">
+      <ScrollView horizontal showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters} accessibilityLabel="Shop categories">
         <FilterChip label="All" selected={category === null} onPress={() => setCategory(null)} />
         <FilterChip label="Premium" selected={category === "__premium__"} onPress={() => setCategory("__premium__")} />
         {categories.map(value => <FilterChip key={value} label={categoryLabels[value] ?? value} selected={category === value} onPress={() => setCategory(value)} />)}
@@ -91,7 +91,9 @@ export default function ShopContent(props: Props) {
     </View>}
     ListEmptyComponent={!props.loading && props.shop ? <EmptyState title={category === null ? "No items available" : "No items in this category"}
       description="Check back for new looks, or browse another category." /> : null}
-    ListFooterComponent={<View style={styles.footer}>{props.banner}{props.rewarded}</View>} /></PageBackground>;
+    ListFooterComponent={<View style={styles.footer}>{props.rewarded}</View>} />
+    <View testID="shop-ad-footer" style={{ paddingLeft: insets.left, paddingRight: insets.right }}>{props.banner}</View>
+  </PageBackground>;
 }
 
 const styles = StyleSheet.create({

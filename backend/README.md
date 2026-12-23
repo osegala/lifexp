@@ -202,7 +202,7 @@ Global `CATALOG#COSMETICS`, `CATALOG#ACHIEVEMENTS`, and `CATALOG#BUILDINGS` part
 
 Application data is deleted first. Only after that succeeds does the Lambda call Cognito `AdminDeleteUser`, with IAM restricted to the stack-managed user-pool ARN. The existing API uses Cognito ID tokens, while Cognito's self-service `DeleteUser` API requires an access token, so the backend-owned admin call is the compatible option and no admin capability reaches the frontend. A DynamoDB failure leaves the Cognito identity active and returns a canonical 500. A Cognito failure after data cleanup also returns a canonical 500 and can be retried; an already-missing Cognito identity is treated as idempotent success. Successful deletion returns `204 No Content`.
 
-Account deletion does not delete global catalogs. No store billing exists today; if subscriptions are added later, Apple subscription cancellation remains a separate store-managed process and must be explained in the billing UX.
+Account deletion does not delete global catalogs. Apple subscription cancellation remains a separate store-managed process and must be explained in the billing UX.
 
 ## Observability and cost protection
 
@@ -349,37 +349,52 @@ Add `--write` only when an intentional development-table update is wanted. Use `
 
 `POST /billing/sync` and the authorized RevenueCat webhook re-fetch provider state before updating the same `ENTITLEMENTS` item. The client cannot submit entitlement or environment overrides.
 
-### Temporary TestFlight billing against PROD
+### Dual-environment billing and controlled sandbox access
 
-`RevenueCatSandboxInProdEnabled` is a deployment-only string parameter, defaulting to `"false"`, passed only to BillingFunction as `REVENUECAT_SANDBOX_IN_PROD_ENABLED`. Sandbox is allowed for `EnvironmentName=dev`, or for exactly `EnvironmentName=prod` with the exact flag `"true"`. Missing, false, or malformed flags leave PROD sandbox verification unavailable (`BILLING_UNAVAILABLE`); unknown environments cannot opt in. Production RevenueCat verification is unaffected by the flag.
+Use `RevenueCatEnvironment=dual` in an approved deployment to support public App Store purchases and prepared review/TestFlight accounts together. Production is independently verified first and takes precedence. There is no approval-day switch. The legacy `sandbox` and `production` modes remain available for staged testing; the default is unchanged.
 
-Use these settings only for temporary pre-release TestFlight/sandbox verification against PROD:
+PROD sandbox requires **both** the exact string `RevenueCatSandboxInProdEnabled=true` and enrollment in `RevenueCatSandboxUserIds`, a JSON array of at most 32 exact lowercase Cognito subjects. Default `[]` permits no PROD sandbox users. DEV permits sandbox without enrollment. Invalid policy configuration fails closed. Nothing supplied by a client or webhook enrolls an account. The server cannot infer TestFlight distribution from the current identity model: enroll the private review account and intended testers before deployment. Open TestFlight signups are not automatically authorized.
 
 ```text
 EnvironmentName=prod
-RevenueCatEnvironment=sandbox
+RevenueCatEnvironment=dual
 RevenueCatSandboxInProdEnabled=true
+RevenueCatSandboxUserIds=<privately supplied JSON array of review/test Cognito subjects>
+RevenueCatV1SecretArn=<full ARN of the approved same-region Secrets Manager secret>
 ```
 
-Before public App Store production billing, switch to:
+V2 remains the authoritative identity/product/entitlement/access check. V2 customer-level grace expiry is unscoped; a supplemental V1 request binds `grace_period_expires_date` to the same original customer, product, store, environment and paid-period expiry. A distinct V1 key is optional for ordinary purchases but **required to verify grace**; keep it exclusively in Secrets Manager, configure its ARN and device-test it before release. Missing/ambiguous grace proof returns `BILLING_UNAVAILABLE` without overwriting the prior record. Merged/anonymous original identities and competing V1 records for the same store product require manual verification; no aggregate expiry or invented grace interval is used.
 
-```text
-RevenueCatEnvironment=production
-RevenueCatSandboxInProdEnabled=false
+#### V1 credential retrieval
+
+`RevenueCatV1SecretArn` is an optional ARN-only parameter (default empty), mapped only to BillingFunction's `REVENUECAT_V1_SECRET_ARN`. The old plaintext V1 parameter/environment variable is removed, with no fallback. Do not use a CloudFormation dynamic reference to inject the value into Lambda configuration. Existing V2/webhook credential configuration is unchanged by this scoped change.
+
+Expected Secrets Manager **SecretString** (JSON; `apiKey` must be a valid V1 `sk_` credential for the same RevenueCat project):
+
+```json
+{"apiKey":"<private V1 key>"}
 ```
+
+Use a **complete ARN including the six-character suffix**, e.g. `arn:aws:secretsmanager:us-east-2:<ACCOUNT_ID>:secret:evrenthia/revenuecat/v1-<SUFFIX>`. Use the same account/region as BillingFunction and the AWS-managed **`aws/secretsmanager`** encryption key. This template grants only BillingFunction `secretsmanager:GetSecretValue` on exactly that ARN, only when configured. It grants no List/Put/Create/Delete permissions and no `kms:Decrypt`: the chosen AWS-managed encryption does not require an extra KMS grant. A customer-managed KMS key is not supported by this policy; it would require a separately reviewed, exact-key decrypt grant/key policy. No secret or KMS resource is created by this template.
+
+The AWS SDK v3 client fetches `AWSCURRENT` lazily for grace only, with a three-second abort timeout bounded by the existing overall 15-second verification deadline, one SDK attempt, and a five-minute in-memory warm-process cache. Concurrent reads for the same ARN share the request. No files, environment variables or API responses receive the key. Rotation is picked up on cache expiry or a cold start; expired cache entries are never served after retrieval failure. Access/decryption/missing/throttle/timeout/format errors become a generic `BILLING_UNAVAILABLE` without logs, writes or a sandbox fallback. Independently valid V2 paid access remains usable when Secrets Manager is unavailable.
+
+The existing single-environment `sandbox`/`production` modes still work, including ordinary verification without an ARN. Enrolled sandbox accounts are still required for PROD. Supply any approved sandbox allowlist privately. Preserve all existing parameter values during change-set preparation.
 
 Supply the existing server secret, webhook authorization, internal project/entitlement IDs, and product allowlist through approved deployment configuration. `RevenueCatEntitlementId` is the internal ID whose lookup key is `premium`. Configure the iOS product with scalar SAM overrides; CloudFormation constructs the `REVENUECAT_PRODUCTS` JSON read by BillingFunction:
 
 ```text
-RevenueCatProductId=prod13ca64f713
-RevenueCatAppId=app1cdc79444d
+RevenueCatProductId=<approved-product-id>
+RevenueCatAppId=<approved-app-id>
 RevenueCatStoreIdentifier=evrenthia_premium_monthly
 RevenueCatStore=app_store
 ```
 
-Do not commit secrets or internal IDs. Keep `DevRewardedAdsEnabled=false`, `AdMobSsvEnabled=false`, and `AdMobLiveEnabled=false` for PROD.
+Do not commit secrets or internal IDs. Keep development rewards and public rewarded serving disabled during review. Preserve signed SSV verification independently.
 
-This opt-in applies to the whole backend environment; it does not detect TestFlight or trust a client flag. All customer, entitlement, app/product/store, expiry, webhook authorization, and event-ordering checks still apply. Sandbox verification writes normal entitlement records; changing the flag does not retroactively clear them. Review test entitlements before public release.
+The allowlist is a privileged server-side test-access policy, not an assertion that its members use TestFlight exclusively. Protect those accounts and remove access deliberately. Changing policy does not retroactively clear already written entitlements; resynchronize affected test accounts before relying on revocation. No secrets or reviewer identities belong in frontend configuration or `samconfig.toml`.
+
+See [release source boundaries](RELEASE-SOURCE.md) before packaging any function.
 
 ## Preferences, devices, and reminders
 
@@ -453,7 +468,7 @@ Building effects are trusted catalog data under `CATALOG#BUILDINGS`. Each buildi
 
 `WORLD_AREA_UNLOCK` and `ACHIEVEMENT_DISPLAY_SLOTS` are display/unlock metadata in v1. `PET_SLOTS` is supported by the resolver but has no seeded building effect yet. Flat daily and weekly World Point bonus types are also supported but currently unseeded.
 
-Task sizes map to server-owned base rewards: `QUICK` 10 XP/1 coin, `SMALL` 20/2, `NORMAL` 35/4, `CHALLENGING` 50/6, and `BIG` 75/10. New tasks default to `NORMAL`. A legacy task without `taskSize` is inferred from a matching stored XP value (so the old 10 XP default becomes `QUICK`); otherwise it safely resolves to `NORMAL`. No data migration is required.
+Task sizes map to server-owned base rewards: `QUICK` 10 XP/1 coin, `SMALL` 20/2, `NORMAL` 35/5, `CHALLENGING` 50/7, and `BIG` 75/12. The task handlers bundle these values independently of the older shared layer. XP is unchanged.
 
 Task bonuses use `floor(baseReward × bonusPercent / 100)`. Stored `xpReward` and `coinReward` mirror the selected size, but completion recalculates the canonical base reward from `taskSize`; profile totals, daily/weekly statistics, and completion history receive the actual base-plus-bonus totals. Existing `rewards.xp` and `rewards.coins` response fields remain total awards, with additive `base`, `bonuses`, and `total` detail.
 

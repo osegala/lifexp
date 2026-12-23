@@ -70,12 +70,28 @@ function readCatalog(item, itemId) {
         name: item.name?.S ?? itemId,
         category: item.category?.S ?? "unknown",
         assetKey: item.assetKey?.S ?? null,
-        price: Number(item.price?.N ?? 0),
+        price: Number(item.price?.N),
         requiredLevel: Number(item.requiredLevel?.N ?? 1),
         requiredAchievement: item.requiredAchievement?.S ?? null,
         requiresPremium: item.requiresPremium?.BOOL === true,
         active: item.active?.BOOL !== false
     };
+}
+
+function catalogSnapshotCondition(item) {
+    const condition = {
+        ConditionExpression: "attribute_exists(PK) AND attribute_exists(SK)",
+        ExpressionAttributeNames: {}, ExpressionAttributeValues: {}
+    };
+    // Compare consumed raw attributes, including absence, without adding a version/migration.
+    for (const [i, field] of ["price", "active", "requiredLevel", "requiredAchievement", "requiresPremium",
+        "itemId", "name", "category", "assetKey"].entries()) {
+        const name = `#catalog${i}`, value = `:catalog${i}`;
+        condition.ExpressionAttributeNames[name] = field;
+        condition.ConditionExpression += Object.hasOwn(item, field) ? ` AND ${name} = ${value}` : ` AND attribute_not_exists(${name})`;
+        if (Object.hasOwn(item, field)) condition.ExpressionAttributeValues[value] = item[field];
+    }
+    return condition;
 }
 
 export const handler = async (event) => {
@@ -100,10 +116,12 @@ export const handler = async (event) => {
     try {
         const userPk = `USER#${userId}`;
         const profileKey = { PK: { S: userPk }, SK: { S: "PROFILE" } };
-        const catalog = readCatalog(await getItem({
+        const catalogKey = {
             PK: { S: "CATALOG#COSMETICS" },
             SK: { S: `ITEM#${itemId}` }
-        }), itemId);
+        };
+        const catalogItem = await getItem(catalogKey);
+        const catalog = readCatalog(catalogItem, itemId);
         const [
             ownedItems,
             buildingCatalogItems,
@@ -198,6 +216,13 @@ export const handler = async (event) => {
                     ConditionExpression: "attribute_not_exists(PK) AND attribute_not_exists(SK)"
                 }
             },
+            {
+                ConditionCheck: {
+                    TableName: TABLE_NAME,
+                    Key: catalogKey,
+                    ...catalogSnapshotCondition(catalogItem)
+                }
+            },
             ...newAchievements.map((achievement) => achievementPut(TABLE_NAME, userPk, achievement))
         ] }));
 
@@ -217,7 +242,7 @@ export const handler = async (event) => {
         });
     } catch (error) {
         if (error.name === "TransactionCanceledException") {
-            return conflict("PURCHASE_CONFLICT", "Purchase conflicted with another update. Please try again.");
+            return conflict("PURCHASE_CONFLICT", "The shop or your balance changed. Refresh the shop and try again.");
         }
         return handleApiError(error, "Purchase item failed");
     }

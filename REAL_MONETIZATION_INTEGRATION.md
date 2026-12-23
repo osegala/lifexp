@@ -1,5 +1,7 @@
 # Real monetization integration
 
+> Historical integration guide. For the 1.2.2 reward contract, packaging and review constraints see [release source boundaries](backend/RELEASE-SOURCE.md).
+
 Local implementation and validation, 2026-10-08. Nothing was deployed. No AWS, real store purchases, live ads, billing credentials, or customer data were accessed. Live ads and billing remain opt-in and unconfigured.
 
 ## 1. RevenueCat architecture and audit
@@ -109,13 +111,13 @@ Default build app IDs: Android `ca-app-pub-3940256099942544~3347511713`; iOS `ca
 
 ## 13. Backend secrets and configuration
 
-SAM parameters (unconfigured safe defaults): RevenueCatSecretApiKey → `REVENUECAT_SECRET_API_KEY`; RevenueCatWebhookAuthorization → `REVENUECAT_WEBHOOK_AUTHORIZATION`; RevenueCatProjectId → `REVENUECAT_PROJECT_ID`; RevenueCatEntitlementId → `REVENUECAT_ENTITLEMENT_ID`; RevenueCatProducts → `REVENUECAT_PRODUCTS`; RevenueCatEnvironment → `REVENUECAT_ENVIRONMENT` (sandbox default, DEV only).
+SAM parameters (unconfigured safe defaults): RevenueCatSecretApiKey → `REVENUECAT_SECRET_API_KEY`; RevenueCatWebhookAuthorization → `REVENUECAT_WEBHOOK_AUTHORIZATION`; RevenueCatProjectId → `REVENUECAT_PROJECT_ID`; RevenueCatEntitlementId → `REVENUECAT_ENTITLEMENT_ID`; RevenueCatProductId/AppId/StoreIdentifier/Store build `REVENUECAT_PRODUCTS`; RevenueCatEnvironment → `REVENUECAT_ENVIRONMENT` (`sandbox`, `production`, or recommended `dual`; default unchanged). RevenueCatSandboxInProdEnabled plus RevenueCatSandboxUserIds control exact server-authorized PROD sandbox accounts; DEV sandbox does not require enrollment. RevenueCatV1SecretArn → `REVENUECAT_V1_SECRET_ARN` contains only the full Secrets Manager ARN for a separate V1 credential; the SDK retrieves `AWSCURRENT` SecretString JSON `{ "apiKey": "sk_..." }` at runtime for environment-bound grace proof. The key never enters a CloudFormation parameter or Lambda environment variable. Use the same-account/region AWS-managed `aws/secretsmanager` key; only BillingFunction receives exact-ARN `GetSecretValue`, with no additional KMS permissions. See [dual-environment-billing.md](docs/dual-environment-billing.md) for policy, deployment and rollback.
 
 `REVENUECAT_PRODUCTS` is an explicit JSON list of `{id, appId, storeIdentifier, store}`. IDs are RC internal product/app IDs, storeIdentifier is the actual store product ID, store is `app_store` or `play_store`. EntitlementId is the **internal RC entitlement ID**, not the `premium` lookup key. Verify all IDs using the provider dashboard/API, not guesswork.
 
 AdMobSsvEnabled → `ADMOB_SSV_ENABLED`; AdMobLiveEnabled → `ADMOB_LIVE_ENABLED`; AdMobClaimSecret → `ADMOB_CLAIM_SECRET` (base64 32-byte server encryption key); AdMobIosRewardedUnitId/AdMobAndroidRewardedUnitId → platform rewarded units. SSV/live/DEV simulation default **false**. Non-DEV SSV requires explicit live opt-in. PushDeliveryMode remains **DRY_RUN**.
 
-Secrets are NoEcho server-only parameters. NoEcho is not a credential vault: use approved secret-manager/dynamic-reference configuration outside this task, avoid source files, shell history, logs and samconfig values, and restrict IAM access. The v2 secret needs customer/subscription/entitlement/product read permissions, not client SDK keys. API routes: Cognito on sync/status/prepare/DEV claim; dedicated secret on RC webhook; Google signature on AdMob webhook. IAM is table-scoped, no new scans or deletion privileges.
+Existing V2/webhook and ad secrets retain their NoEcho server-only configuration. The V1 key is exclusively in Secrets Manager and is fetched at runtime; its CloudFormation/Lambda configuration contains only the ARN. NoEcho is not a credential vault. Avoid source files, shell history, logs and samconfig secret values, and restrict IAM access. The v2 secret needs customer/subscription/entitlement/product read permissions, not client SDK keys. API routes: Cognito on sync/status/prepare/DEV claim; dedicated secret on RC webhook; Google signature on AdMob webhook. IAM is table-scoped, no new scans or deletion privileges.
 
 ## 14. App Store Connect checklist
 

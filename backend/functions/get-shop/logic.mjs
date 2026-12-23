@@ -2,10 +2,13 @@ export function buildShopItems(catalog, ownedIds, achievementIds, coins, level, 
     return catalog
         .filter((item) => item.active !== false)
         .map((item) => {
-            const price = Number(item.price ?? 0);
+            const price = item.price;
             const requiredLevel = Number(item.requiredLevel ?? 1);
             const discountPercent = Number(item.discountPercent ?? 0);
             const effectivePrice = Number(item.effectivePrice ?? price);
+            if (!Number.isSafeInteger(price) || price < 0 || !Number.isSafeInteger(effectivePrice) || effectivePrice < 0 || effectivePrice > price) {
+                throw new Error("Invalid cosmetic price configuration.");
+            }
             const effectiveRequiredLevel = Number(item.effectiveRequiredLevel ?? requiredLevel);
             const requiredAchievement = item.requiredAchievement ?? null;
             const requirement = requiredAchievement ? requirements.get(requiredAchievement) ?? null : null;

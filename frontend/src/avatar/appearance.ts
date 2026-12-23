@@ -2,7 +2,7 @@ export type BodyType = "BOY" | "GIRL";
 
 export type AvatarAppearance = {
   bodyType: BodyType;
-  hairId: string;
+  hairId: string | null;
   skinColorId: string;
   hairColorId: string;
   eyeColorId: string;
@@ -59,18 +59,19 @@ export const SKIN_COLORS: readonly AppearanceColor[] = [
 ];
 
 export const HAIR_COLORS: readonly AppearanceColor[] = [
-  { id: "black", name: "Black", color: "#151312" },
-  { id: "soft_black", name: "Soft Black", color: "#292523" },
-  { id: "dark_brown", name: "Dark Brown", color: "#3C2922" },
-  { id: "brown", name: "Brown", color: "#684735" },
-  { id: "chestnut", name: "Chestnut", color: "#7D4532" },
-  { id: "light_brown", name: "Light Brown", color: "#9B6B4B" },
-  { id: "dark_blonde", name: "Dark Blonde", color: "#917B55" },
-  { id: "blonde", name: "Blonde", color: "#C9AA68" },
+  // Persisted IDs stay stable; tint the existing art without changing its alpha or strand shading.
+  { id: "black", name: "Black", color: "#1C1714" },
+  { id: "soft_black", name: "Soft Black", color: "#302823" },
+  { id: "dark_brown", name: "Dark Brown", color: "#452E23" },
+  { id: "brown", name: "Brown", color: "#704A32" },
+  { id: "chestnut", name: "Chestnut", color: "#874E35" },
+  { id: "light_brown", name: "Light Brown", color: "#A1744E" },
+  { id: "dark_blonde", name: "Dark Blonde", color: "#A08752" },
+  { id: "blonde", name: "Blonde", color: "#D0AE6C" },
   { id: "platinum", name: "Platinum", color: "#E5DED0" },
-  { id: "auburn", name: "Auburn", color: "#82402C" },
-  { id: "copper", name: "Copper", color: "#B85F35" },
-  { id: "red", name: "Red", color: "#A83431" },
+  { id: "auburn", name: "Auburn", color: "#913D28" },
+  { id: "copper", name: "Copper", color: "#BE713D" },
+  { id: "red", name: "Red", color: "#B34C35" },
   { id: "silver", name: "Silver", color: "#B8BDC5" },
   { id: "gray", name: "Gray", color: "#73757C" },
   { id: "blue", name: "Blue", color: "#356DB2" },
@@ -106,7 +107,7 @@ export const DEFAULT_APPEARANCE: AvatarAppearance = Object.freeze({
 
 const values = {
   bodyType: ["BOY", "GIRL"],
-  hairId: HAIR_STYLE_IDS,
+  hairId: [...HAIR_STYLE_IDS, null],
   skinColorId: SKIN_COLORS.map(({ id }) => id),
   hairColorId: HAIR_COLORS.map(({ id }) => id),
   eyeColorId: EYE_COLORS.map(({ id }) => id),

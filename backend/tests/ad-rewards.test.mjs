@@ -82,14 +82,14 @@ test("malformed, fabricated, expired, other-user and client-controlled coin requ
   assert.equal((await f.call()).data.coins, 100);
 });
 
-test("profile timezone midnight, not UTC midnight, resets allowance; timezone changes reuse date buckets", async () => {
-  const f = fixture(); f.setNow("2026-10-09T03:59:00Z");
+test("UTC midnight resets allowance independently of profile timezone", async () => {
+  const f = fixture(); f.setNow("2026-10-08T23:59:00Z");
   for (let i = 0; i < 3; i++) await f.reward((await f.prepare()).data.providerEventId);
   assert.equal((await f.call()).data.date, "2026-10-08"); assert.equal((await f.call()).data.rewardedAdsRemainingToday, 0);
-  f.setNow("2026-10-09T04:00:00Z"); assert.equal((await f.call()).data.rewardedAdsRemainingToday, 3);
+  f.setNow("2026-10-09T00:00:00Z"); assert.equal((await f.call()).data.rewardedAdsRemainingToday, 3);
   await f.reward((await f.prepare()).data.providerEventId);
   f.items.get("USER#tester/PROFILE").timeZone.S = "America/Los_Angeles";
-  assert.equal((await f.call()).data.date, "2026-10-08"); assert.equal((await f.call()).data.rewardedAdsRemainingToday, 0);
+  assert.equal((await f.call()).data.date, "2026-10-09"); assert.equal((await f.call()).data.rewardedAdsRemainingToday, 2);
 });
 
 test("DST rollover and authoritative positive-offset calendar dates remain consistent", async () => {
@@ -98,7 +98,7 @@ test("DST rollover and authoritative positive-offset calendar dates remain consi
   f.setNow("2026-11-01T06:30:00Z"); assert.equal((await f.call()).data.rewardedAdsUsedToday, 1);
   f.setNow("2026-11-02T05:00:00Z"); assert.equal((await f.call()).data.rewardedAdsUsedToday, 0);
   f.items.get("USER#tester/PROFILE").timeZone.S = "Pacific/Kiritimati";
-  f.setNow("2026-10-08T12:00:00Z"); assert.equal((await f.call()).data.date, "2026-10-09");
+  f.setNow("2026-10-08T12:00:00Z"); assert.equal((await f.call()).data.date, "2026-10-08");
 });
 
 test("authentication, onboarding and account deletion remain protected; no orphan reward can recreate a profile", async () => {

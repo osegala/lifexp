@@ -10,15 +10,18 @@ const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 const native = { ...Object.fromEntries(["View", "Text", "Pressable", "ScrollView", "ActivityIndicator", "TextInput"].map(name => [name, name])),
   StyleSheet: { create: value => value }, Platform: { select: value => value.default }, useWindowDimensions: () => ({ fontScale: 1 }) };
 let surfaceModule;
+const interactions = [];
 function load(path, imports = {}) {
   const exports = {};
   const code = ts.transpileModule(read(path), { compilerOptions: {
     module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true,
   } }).outputText;
-  const modules = { "./ui/FantasyMaterial": "FantasyMaterial", "./FantasyMaterial": "FantasyMaterial", "../components/ui/FantasyMaterial": "FantasyMaterial", "react/jsx-runtime": require("react/jsx-runtime"), react: { useState: value => [value, () => {}], useId: () => "button-gradient" }, "react-native": native,
+  const modules = { "./ui/FantasyMaterial": "FantasyMaterial", "./FantasyMaterial": "FantasyMaterial", "../components/ui/FantasyMaterial": "FantasyMaterial", "react/jsx-runtime": require("react/jsx-runtime"), react: { useState: value => [value, () => {}], useRef: current => ({ current }), useId: () => "button-gradient" }, "react-native": native,
     "react-native-svg": { __esModule: true, default: "Svg", Defs: "Defs", LinearGradient: "LinearGradient", Rect: "Rect", Path: "Path", Stop: "Stop" },
     "./ui/ButtonSurface": surfaceModule, "./ButtonSurface": surfaceModule, "../components/ui/ButtonSurface": surfaceModule,
     "../utils/focus": { isFocusVisible: () => false }, "../../utils/focus": { isFocusVisible: () => false },
+    "../context/GameFeedbackContext": { useInteractionFeedback: () => kind => interactions.push(kind) },
+    "../../context/GameFeedbackContext": { useInteractionFeedback: () => kind => interactions.push(kind) },
     "./ui/PaperTexture": "PaperTexture", "expo-router/react-navigation": { PlatformPressable: "PlatformPressable" },
     "../theme/theme": theme, "../../theme/theme": theme, "@expo/vector-icons/MaterialCommunityIcons": "Icon", ...imports };
   new Function("exports", "require", code)(exports, id => { assert.ok(id in modules, `Unexpected dependency ${id}`); return modules[id]; });
@@ -27,6 +30,7 @@ function load(path, imports = {}) {
 const flat = value => Object.assign({}, ...(Array.isArray(value) ? value.flat(Infinity) : [value]).filter(Boolean));
 const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree?.props ? [tree, ...nodes(tree.props.children)] : [];
 surfaceModule = load("../src/components/ui/ButtonSurface.tsx");
+const { GameFeedback } = load("../src/feedback/gameFeedback.ts");
 const button = load("../src/components/LifeButton.tsx").default;
 const card = load("../src/components/LifeCard.tsx").default;
 const xp = load("../src/components/XPBar.tsx").default;
@@ -34,6 +38,20 @@ const primitives = load("../src/components/ui/Primitives.tsx", { "../LifeCard": 
 const indicators = load("../src/components/ui/Indicators.tsx", { "./Primitives": primitives });
 const buttons = load("../src/components/ui/Buttons.tsx", { "../LifeButton": button, "./Primitives": primitives });
 const navigation = load("../src/navigation/tabAppearance.tsx");
+
+test("shared enabled buttons and selections request one haptic only from a press, never disabled/busy rendering", () => {
+  interactions.length = 0;
+  let calls = 0;
+  const enabled = button({ title: "Save", onPress: () => calls++ });
+  assert.deepEqual(interactions, []);
+  enabled.props.onPress(); assert.deepEqual(interactions, ["button"]); assert.equal(calls, 1);
+  for (const extra of [{ disabled: true }, { busy: true }]) button({ title: "Wait", onPress: () => calls++, ...extra }).props.onPress();
+  const selection = primitives.UiPressable({ feedback: "selection", onPress: () => calls++ });
+  selection.props.onPress();
+  const disabled = primitives.UiPressable({ disabled: true, onPress: () => calls++ }); disabled.props.onPress();
+  assert.deepEqual(interactions, ["button", "selection"]); assert.equal(calls, 2);
+  assert.equal(primitives.FilterChip({ label: "List", onPress() {} }).props.feedback, "selection");
+});
 
 test("legacy surfaces remain unchanged unless parchment is explicitly selected", () => {
   assert.equal(theme.colors.background, "#111713");
@@ -86,12 +104,13 @@ test("chips, rows and resource pills are accessible display primitives, not new 
 });
 
 test("shared button variants preserve action, busy/disabled state and explicit accessible names", () => {
-  const action = () => {};
+  let calls = 0;
+  const action = () => calls++;
   for (const [name, variant] of [["PrimaryButton", "primary"], ["SecondaryButton", "secondary"], ["DestructiveButton", "danger"]]) {
     const wrapper = buttons[name]({ title: "Save", accessibilityLabel: "Save appearance", busy: true, disabled: true, onPress: action });
     assert.equal(wrapper.props.variant, variant);
     const control = wrapper.type(wrapper.props);
-    assert.equal(control.props.onPress, action);
+    control.props.onPress(); assert.equal(calls, 0, "disabled wrappers cannot invoke the action");
     assert.equal(control.props.accessibilityLabel, "Save appearance");
     assert.deepEqual(control.props.accessibilityState, { disabled: true, busy: true });
     assert.equal(control.props.disabled, true);
@@ -102,7 +121,17 @@ test("shared button variants preserve action, busy/disabled state and explicit a
   assert.equal(utility.props.accessibilityRole, "button");
   assert.equal(utility.props.accessibilityLabel, "Close editor");
   assert.equal(utility.props.disabled, true);
-  assert.equal(utility.props.onPress, action);
+  utility.props.onPress(); assert.equal(calls, 0, "disabled utility control cannot invoke the action");
+});
+
+test("anchored screen footers reserve space outside the scroll view and its decorative overlay", () => {
+  const footer = { type: "Banner", props: {} }, overlay = { type: "Overlay", props: {} };
+  const tree = primitives.ScreenShell({ children: "quests", footer, overlay });
+  const [content, anchored] = tree.props.children.props.children;
+  assert.equal(anchored, footer); assert.equal(flat(content.props.style).flex, 1);
+  const [scroll, decoration] = content.props.children;
+  assert.equal(scroll.type, "ScrollView"); assert.equal(scroll.props.children, "quests"); assert.equal(decoration, overlay);
+  assert.equal(nodes(scroll).includes(footer), false);
 });
 
 test("ornate action hit targets stay transparent in every native/web variant and interaction state", () => {
@@ -234,7 +263,7 @@ test("native tab selection survives accessibilityState and focused native inputs
     control.props.onPress(); assert.equal(presses, 1);
     assert.equal(nodes(control).find(n => n.type === "FantasyMaterial").props.kind, "selected");
     assert.deepEqual(control.props.children.props.children[1], ["icon", "Home"]);
-    const Input = load("../src/components/LifeInput.tsx", { react: { useState: () => [true, () => {}] } }).default;
+    const Input = load("../src/components/LifeInput.tsx", { react: { useState: () => [true, () => {}], useRef: current => ({ current }) } }).default;
     const input = Input({ tone: "parchment", value: "value" });
     const field = nodes(input).find(n => n.type === "TextInput");
     const frameStyle = flat(input.props.style), fieldStyle = flat(field.props.style);
@@ -246,6 +275,82 @@ test("native tab selection survives accessibilityState and focused native inputs
     }
   }
   delete native.Platform.OS;
+});
+
+test("all five tabs request selection feedback once, preserve navigation and honor Haptics OFF and disabled routes", async () => {
+  let now = 1000;
+  const calls = [], routes = [];
+  const engine = new GameFeedback({ getItem: async () => '{"haptics":true}', setItem: async () => {} },
+    { stop() {}, stopMusic() {}, stopEffects() {}, warm: async () => {}, prepare: async () => {}, haptic: async kind => calls.push(kind) }, () => now);
+  engine.lifecycle("approved-fixture", true); await engine.hydrate();
+  const context = load("../src/context/GameFeedbackContext.tsx", {
+    react: { createContext: () => ({}), useContext: () => engine }, "@react-native-async-storage/async-storage": {},
+    "../feedback/gameFeedback": { GameFeedback }, "../feedback/nativeFeedback": {}, "./AuthContext": {},
+  });
+  const tabs = load("../src/navigation/tabAppearance.tsx", { "../context/GameFeedbackContext": context });
+  for (const route of Object.keys(tabs.tabIcons)) {
+    const props = { children: route, href: `/${route}`, role: "tab", onPress: () => routes.push(route) };
+    const wrapper = tabs.tabAppearance(34, 1).tabBarButton(props);
+    const control = wrapper.type(wrapper.props);
+    const count = calls.length;
+    const event = { nativeEvent: {} };
+    control.props.onPress(event);
+    context.useInteractionFeedback()("tap", event); // A nested listener cannot add another haptic.
+    wrapper.type(wrapper.props); // Navigation renders never produce feedback.
+    assert.deepEqual(calls.slice(count), ["selection"], route);
+    assert.equal(control.props.href, `/${route}`);
+    now += 120; // Rapid, distinct user presses; existing 100 ms bounce guard stays intact.
+  }
+  assert.deepEqual(routes, Object.keys(tabs.tabIcons));
+  engine.set("haptics", false);
+  for (const route of Object.keys(tabs.tabIcons)) {
+    const wrapper = tabs.tabAppearance(0, 1).tabBarButton({ children: route, onPress: () => routes.push(route) });
+    wrapper.type(wrapper.props).props.onPress({ nativeEvent: {} }); now += 120;
+  }
+  assert.equal(calls.length, 5); assert.equal(routes.length, 10, "settings do not prevent navigation");
+  engine.set("haptics", true);
+  for (const state of [{ disabled: true }, { accessibilityState: { disabled: true } }, { "aria-disabled": true }, { "aria-hidden": true }]) {
+    const wrapper = tabs.tabAppearance(0, 1).tabBarButton({ ...state, onPress: () => assert.fail("unavailable tab cannot navigate") });
+    wrapper.type(wrapper.props).props.onPress({ nativeEvent: {} }); now += 120;
+  }
+  const inert = tabs.tabAppearance(0, 1).tabBarButton({ children: "no action" });
+  inert.type(inert.props).props.onPress({ nativeEvent: {} });
+  assert.equal(calls.length, 5);
+});
+
+test("screen shell hides both indicators while retaining scrolling, keyboard, insets and accessibility callbacks", () => {
+  const scrollRef = { current: null }, onScroll = () => {}, onMomentumScrollEnd = () => {};
+  const tree = primitives.ScreenShell({ children: "long list", scrollRef, showsVerticalScrollIndicator: true,
+    showsHorizontalScrollIndicator: true, onScroll, onMomentumScrollEnd, accessibilityLabel: "Tasks" });
+  const scroll = nodes(tree).find(node => node.type === "ScrollView");
+  assert.equal(scroll.props.showsVerticalScrollIndicator, false); assert.equal(scroll.props.showsHorizontalScrollIndicator, false);
+  assert.notEqual(scroll.props.scrollEnabled, false); assert.equal(scroll.props.ref, scrollRef);
+  assert.equal(scroll.props.onScroll, onScroll); assert.equal(scroll.props.onMomentumScrollEnd, onMomentumScrollEnd);
+  assert.equal(scroll.props.accessibilityLabel, "Tasks"); assert.equal(scroll.props.keyboardShouldPersistTaps, "handled");
+  assert.equal(flat(scroll.props.contentContainerStyle).paddingBottom, 66);
+});
+
+test("Claim can reuse the shared button bezel without adding a second generic tap to acknowledgment", () => {
+  interactions.length = 0; let acknowledgments = 0;
+  const control = button({ title: "Claim Rewards", tone: "parchment", feedback: "none", onPress: () => acknowledgments++,
+    accessibilityHint: "Rewards already added" });
+  control.props.onPress({ nativeEvent: {} });
+  assert.equal(acknowledgments, 1); assert.deepEqual(interactions, []);
+  assert.equal(control.props.accessibilityHint, "Rewards already added");
+  assert.ok(nodes(control).some(node => node.type === surfaceModule.default));
+});
+
+test("reward plaques use the continuous shared emerald/gold bezel without sliced texture or an interactive button", () => {
+  for (const resource of ["xp", "coins", "worldPoints"]) {
+    const plaque = indicators.ResourcePill({ resource, value: "+7", tone: "plaque" });
+    assert.equal(nodes(plaque).filter(node => node.type === surfaceModule.default).length, 1);
+    assert.equal(nodes(plaque).filter(node => node.type === "FantasyMaterial").length, 0);
+    assert.ok(!nodes(plaque).some(node => ["Pressable", "PlatformPressable"].includes(node.type)));
+    assert.equal(plaque.props.onPress, undefined);
+    assert.equal(flat(plaque.props.style).backgroundColor, "transparent");
+  }
+  const hud = indicators.ResourcePill({ resource: "coins", value: 37, tone: "hud" });
+  assert.equal(nodes(hud).filter(node => node.type === "FantasyMaterial").length, 1, "existing Home/Base HUD unchanged");
 });
 
 

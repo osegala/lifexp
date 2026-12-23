@@ -8,8 +8,9 @@ import FantasyMaterial from "./FantasyMaterial";
 import { buttonHitArea } from "./ButtonSurface";
 import { isFocusVisible } from "../../utils/focus";
 import { uiTheme as ui } from "../../theme/theme";
+import { useInteractionFeedback } from "../../context/GameFeedbackContext";
 
-export function UiText({ variant = "body", style, ...props }: TextProps & { variant?: keyof typeof ui.type }) {
+export function UiText({ variant = "body", style, ...props }: TextProps & { variant?: keyof typeof ui.type; ref?: Ref<Text> }) {
   const display = variant === "display" || variant === "section";
   return <Text {...props} style={[styles.text, ui.type[variant],
     { fontFamily: Platform.select(display ? ui.font.display : ui.font.body) }, style]} />;
@@ -17,17 +18,19 @@ export function UiText({ variant = "body", style, ...props }: TextProps & { vari
 
 // Insets belong to content, so the background continues behind the status bar.
 // Never put a virtualized list inside this shell.
-export function ScreenShell({ children, style, contentContainerStyle, keyboardSafe = false, scrollRef, overlay, ...props }:
-  ScrollViewProps & { keyboardSafe?: boolean; scrollRef?: Ref<ScrollView>; overlay?: ReactNode }) {
+export function ScreenShell({ children, style, contentContainerStyle, keyboardSafe = false, scrollRef, overlay, footer, ...props }:
+  ScrollViewProps & { keyboardSafe?: boolean; scrollRef?: Ref<ScrollView>; overlay?: ReactNode; footer?: ReactNode }) {
   const insets = useSafeAreaInsets();
   const content = <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
-    {...props} ref={scrollRef} style={[styles.screen, style]}
+    {...props} showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} ref={scrollRef} style={[styles.screen, style]}
     contentContainerStyle={[styles.content, { paddingTop: insets.top + ui.spacing.md, paddingBottom: insets.bottom + ui.spacing.xl }, contentContainerStyle]}>
     {children}
   </ScrollView>;
   const pageContent = keyboardSafe ? <KeyboardAvoidingView style={styles.flex}
     behavior={Platform.OS === "ios" ? "padding" : "height"} keyboardVerticalOffset={0}>{content}</KeyboardAvoidingView> : content;
-  return <PageBackground>{overlay ? <>{pageContent}{overlay}</> : pageContent}</PageBackground>;
+  return <PageBackground>{footer ? <>
+    <View style={styles.flex}>{pageContent}{overlay}</View>{footer}
+  </> : overlay ? <>{pageContent}{overlay}</> : pageContent}</PageBackground>;
 }
 
 export function SectionHeader({ title, subtitle, trailing }: { title: string; subtitle?: string; trailing?: ReactNode }) {
@@ -45,9 +48,11 @@ export function SurfaceCard(props: ComponentProps<typeof LifeCard>) {
 }
 
 // Shared press/focus feedback without an animated scale or additional dependency.
-export function UiPressable({ style, onFocus, onBlur, onPointerDown, disabled, ...props }: PressableProps) {
+export function UiPressable({ style, onFocus, onBlur, onPointerDown, onPress, disabled, feedback = "tap", ...props }: PressableProps & { feedback?: "button" | "tap" | "selection" | "none" }) {
   const [focused, setFocused] = useState(false);
+  const interaction = useInteractionFeedback();
   return <Pressable {...props} disabled={disabled}
+    onPress={event => { if (!disabled) { if (feedback !== "none") interaction(feedback, event); onPress?.(event); } }}
     onPointerDown={event => { setFocused(false); onPointerDown?.(event); }}
     onFocus={event => { setFocused(isFocusVisible(event)); onFocus?.(event); }}
     onBlur={event => { setFocused(false); onBlur?.(event); }}
@@ -60,7 +65,7 @@ export function FilterChip({ label, selected = false, disabled = false, onPress,
 }) {
   return <UiPressable accessibilityRole="button" accessibilityLabel={label}
     accessibilityState={{ disabled, ...(Platform.OS === "web" ? {} : { selected }) }} aria-pressed={selected}
-    disabled={disabled} onPress={onPress} hitSlop={{ top: 6, bottom: 6 }}
+    disabled={disabled} onPress={onPress} feedback="selection" hitSlop={{ top: 6, bottom: 6 }}
     style={[styles.chip, style, buttonHitArea]}>
     <FantasyMaterial kind={disabled ? "disabled" : selected ? "selected" : "input"} />
     {leading}

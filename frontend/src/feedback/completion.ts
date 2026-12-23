@@ -1,12 +1,38 @@
 import type { CompletionResponse, LevelProgress, User } from "../types";
 import type { BuildingUpgradeBatch } from "../base/buildingProgress";
+import type { CompletionTrace } from "./completionTrace";
 
 export type CompletionEvent = {
   id: string;
   response: CompletionResponse;
   previous?: LevelProgress;
   previousCoins: number;
+  following?: CompletionEvent[];
+  trace?: CompletionTrace;
 };
+
+export const completionEntries = (event: CompletionEvent) => [event, ...(event.following ?? [])];
+export const completionMilestone = (event: CompletionEvent) => event.response.progression.level > event.response.progression.previousLevel
+  || event.response.newAchievements.length > 0 || event.response.goalRewards?.daily.awarded === true
+  || event.response.goalRewards?.weekly.awarded === true;
+export const completionTiming = (event: CompletionEvent) => ({
+  motion: completionMilestone(event) ? 1500 : 1200,
+});
+// One presentation clock: reveal the earned shield, catch its checkmark, then fill XP.
+export const VICTORY_SEQUENCE = {
+  shieldStart: 80, shieldPeak: 240, shieldEnd: 380,
+  highlightStart: 300, highlightPeak: 410, highlightEnd: 560, xpStart: 460,
+} as const;
+export function completionXpProgress(event: CompletionEvent, presentation: number) {
+  const { motion } = completionTiming(event);
+  const fraction = Math.max(0, Math.min(1, (presentation * motion - VICTORY_SEQUENCE.xpStart) / (motion - VICTORY_SEQUENCE.xpStart)));
+  return fraction * fraction * (3 - 2 * fraction);
+}
+export function completionRewards(event: CompletionEvent) {
+  return completionEntries(event).reduce((sum, entry) => ({ xp: sum.xp + entry.response.rewards.xp,
+    coins: sum.coins + entry.response.rewards.coins, worldPoints: sum.worldPoints + (entry.response.rewards.worldPoints ?? 0) }),
+  { xp: 0, coins: 0, worldPoints: 0 });
+}
 
 export function completionEvent(response: CompletionResponse, user?: User | null): CompletionEvent {
   const previousXp = response.player.xp - response.rewards.xp;
@@ -60,40 +86,61 @@ export function completionQueue(state: CompletionQueue, action:
   if (action.type === "finish") return state.pending[0]?.id === action.id
     ? { ...state, pending: state.pending.slice(1) } : state;
   if (state.seen.includes(action.event.id)) return state;
+  const tail = state.pending.at(-1);
+  // Never change the visible panel. Combine only waiting routine confirmations;
+  // retain their exact receipts/names and leave milestones in their own panels.
+  const combine = state.pending.length > 1 && tail && !completionMilestone(tail) && !completionMilestone(action.event);
+  const pending = combine ? [...state.pending.slice(0, -1), { ...tail, following: [...(tail.following ?? []), action.event] }]
+    : [...state.pending, action.event];
   // Session-only; the provider is remounted on account change/logout.
-  return { ...state, pending: [...state.pending, action.event], seen: [...state.seen, action.event.id] };
+  return { ...state, pending, seen: [...state.seen, action.event.id] };
 }
 
 export function completionFrame(event: CompletionEvent, fraction: number) {
   const t = Math.max(0, Math.min(1, fraction));
-  const { progression, player } = event.response;
+  const entries = completionEntries(event);
+  const { progression, player } = entries.at(-1)!.response;
+  const continuous = entries.every((entry, index) => index === 0 ||
+    (entry.response.player.xp - entry.response.rewards.xp === entries[index - 1].response.player.xp
+      && entry.previousCoins === entries[index - 1].response.player.coins));
+  const previous = continuous ? event.previous : undefined;
   const end = progression.xpIntoLevel / progression.xpForNextLevel;
   let level = progression.level, progress = end;
-  if (event.previous && t < 1) {
-    const start = event.previous.xpIntoLevel / event.previous.xpForNextLevel;
-    const crossed = Math.max(0, progression.level - event.previous.level);
+  if (previous && t < 1) {
+    const start = previous.xpIntoLevel / previous.xpForNextLevel;
+    const crossed = Math.max(0, progression.level - previous.level);
     if (!crossed) progress = start + (end - start) * t;
     else {
       // A full bar represents a crossed level, not a fixed XP threshold.
       // Every crossed boundary gets its own fill/reset; the final bar keeps overflow.
       const segment = Math.min(crossed, Math.floor(t * (crossed + 1)));
       const local = t * (crossed + 1) - segment;
-      level = event.previous.level + segment;
+      level = previous.level + segment;
       const from = segment === 0 ? start : 0;
       const to = segment === crossed ? end : 1;
       progress = from + (to - from) * local;
     }
   }
+  // Only the previous and confirmed final thresholds are known. Do not invent
+  // thresholds for intermediate levels or copy the backend leveling formula.
+  const xpForNextLevel = level === progression.level ? progression.xpForNextLevel
+    : previous && level === previous.level ? previous.xpForNextLevel : null;
+  const xpIntoLevel = xpForNextLevel === null ? null : t === 1 || !previous ? progression.xpIntoLevel
+    : Math.round(previous.level === progression.level
+      ? previous.xpIntoLevel + (progression.xpIntoLevel - previous.xpIntoLevel) * t : progress * xpForNextLevel);
   return {
-    level, progress,
-    coins: Math.round(event.previousCoins + (player.coins - event.previousCoins) * t),
+    level, progress, xpForNextLevel, xpIntoLevel,
+    coins: continuous ? Math.round(event.previousCoins + (player.coins - event.previousCoins) * t) : player.coins,
     leveledUp: progression.level > progression.previousLevel && level > progression.previousLevel,
   };
 }
 
 export function completionAnnouncement(event: CompletionEvent) {
-  const { task, rewards, progression, newAchievements } = event.response;
-  return `${task.title} completed. ${rewards.xp} XP and ${rewards.coins} coins earned.`
+  const { task, progression, newAchievements } = event.response;
+  const rewards = completionRewards(event), entries = completionEntries(event);
+  const title = entries.length > 1 ? `${entries.length} quests completed: ${entries.map(entry => entry.response.task.title).join("; ")}`
+    : `${task.title} completed`;
+  return `${title}. ${rewards.xp} XP and ${rewards.coins} coins earned.`
     + (rewards.worldPoints ? ` ${rewards.worldPoints} World Points earned.` : "")
     + (progression.level > progression.previousLevel ? ` Level up! Level ${progression.level}.` : "")
     + questCompletionMessages(event.response).map(message => ` ${message}.`).join("")

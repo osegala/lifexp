@@ -1,0 +1,57 @@
+{
+  "title": "Elven Companion",
+  "originalFilename": "Elven Companion.mp3",
+  "bundledFilename": "elven-companion.mp3",
+  "creator": "kmontesdev",
+  "sourceUrl": "https://kmontesdev.itch.io/7-fantasy-music-tracks",
+  "creatorUrl": "https://kmontesdev.itch.io/",
+  "retrievedDate": "2026-12-04",
+  "license": "CC0-1.0",
+  "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "creatorLicenseExcerpt": "under the CC0 Public domain license",
+  "commercialUseExcerpt": "commercial or non-commercial",
+  "sha256": "ea9955b7f1fc61d97eca0aab5635ab1a49f94a84ed4663a2a7081ff34d3f5167",
+  "fileBytes": 2440653,
+  "originalBytesUnmodified": true,
+  "codec": "MPEG-1 Layer III",
+  "bitrateBps": 128000,
+  "sampleRateHz": 44100,
+  "channels": 2,
+  "containerDurationSeconds": 152.528937,
+  "id3": {
+    "version": "2.4.0",
+    "title": "LoreBook - Elven Companion",
+    "artist": "Kev",
+    "encoder": "Lavf60.3.100"
+  },
+  "decodedAnalysis": {
+    "decodedFrames": 6726528,
+    "decodedDurationSeconds": 152.52897959183673,
+    "sampleRateHz": 44100,
+    "channels": 2,
+    "peakFullScale": 1.0,
+    "rmsFullScale": 0.1330574585421824,
+    "clippedSamples": 102,
+    "leadingBelowMinus60DbSeconds": 0.15614512471655329,
+    "trailingBelowMinus60DbSeconds": 0.46002267573696143,
+    "loopBoundarySampleDifference": [
+      0.0,
+      0.0
+    ],
+    "nominalMusicRmsAt012": 0.01596689502506189,
+    "completionCueRmsAt030": 0.013714742413745437
+  },
+  "playback": {
+    "loop": true,
+    "musicVolume": 0.12,
+    "duringEffectsVolume": 0.04,
+    "effectsVolume": 0.3,
+    "playsInSilentMode": true,
+    "backgroundPlayback": false
+  },
+  "limitations": [
+    "Original MP3 contains a quiet intro/outro; native loop enabled, sample-perfect gapless or musical continuity not certified.",
+    "Decoded signed-16 analysis reached full scale in 102 samples; original bytes preserved, playback gain stays at or below 0.12.",
+    "Native device listening, SFX balance, interruptions and route-change acceptance pending."
+  ]
+}

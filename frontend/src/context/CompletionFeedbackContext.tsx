@@ -2,12 +2,14 @@ import { createContext, useCallback, useContext, useMemo, useReducer } from "rea
 import type { ReactNode } from "react";
 import { Platform, Text, View, StyleSheet } from "react-native";
 
+import { useGameFeedback } from "./GameFeedbackContext";
 import CompletionFeedback from "../components/CompletionFeedback";
 import { completionAnnouncement, completionEvent, completionQueue, EMPTY_COMPLETION_QUEUE } from "../feedback/completion";
 import type { CompletionResponse, User } from "../types";
 import type { BuildingUpgradeBatch } from "../base/buildingProgress";
+import type { CompletionTrace } from "../feedback/completionTrace";
 
-type ConfirmCompletion = (response: CompletionResponse, previousUser?: User | null) => void;
+type ConfirmCompletion = (response: CompletionResponse, previousUser?: User | null, trace?: CompletionTrace) => void;
 const CompletionContext = createContext<ConfirmCompletion | null>(null);
 const FeedbackActiveContext = createContext(false);
 const BuildingFeedbackContext = createContext<{
@@ -19,9 +21,15 @@ const BuildingFeedbackContext = createContext<{
 /** Session-only feedback queues; never write profile/world state. */
 export function CompletionFeedbackProvider({ children }: { children: ReactNode }) {
   const [queue, dispatch] = useReducer(completionQueue, EMPTY_COMPLETION_QUEUE);
-  const celebrate = useCallback<ConfirmCompletion>((response, user) => {
-    dispatch({ type: "enqueue", event: completionEvent(response, user) });
-  }, []);
+  const gameFeedback = useGameFeedback();
+  const celebrate = useCallback<ConfirmCompletion>((response, user, trace) => {
+    const event = { ...completionEvent(response, user), trace };
+    // Haptics follow server confirmation, not time spent waiting in the visual queue.
+    gameFeedback.confirmed(`completion:${event.id}`, response.progression.level > response.progression.previousLevel ? ["level"]
+      : response.newAchievements.length ? ["achievement"] : ["complete"], undefined, true);
+    trace?.("feedback");
+    dispatch({ type: "enqueue", event });
+  }, [gameFeedback]);
   const finish = useCallback((id: string) => dispatch({ type: "finish", id }), []);
   const current = queue.pending[0];
   const enqueueBuildings = useCallback((batch: BuildingUpgradeBatch) => dispatch({ type: "buildings", batch }), []);

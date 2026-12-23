@@ -26,8 +26,8 @@ type UtilityProps = Omit<ComponentProps<typeof UiPressable>, "children" | "style
   variant?: Exclude<ButtonVariant, "danger">;
 };
 
-export function IconUtilityButton({ icon, disabled, accessibilityState, variant = "secondary", ...props }: UtilityProps) {
-  return <UiPressable {...props} disabled={disabled} accessibilityRole="button"
+export function IconUtilityButton({ icon, disabled, accessibilityState, variant = "secondary", feedback = "button", ...props }: UtilityProps) {
+  return <UiPressable {...props} feedback={feedback} disabled={disabled} accessibilityRole="button"
     accessibilityState={{ ...accessibilityState, disabled: !!disabled }} style={[styles.utility, buttonHitArea]}>
     <ButtonSurface variant={variant} disabled={!!disabled} />
     <MaterialCommunityIcons name={icon} size={ui.size.icon}

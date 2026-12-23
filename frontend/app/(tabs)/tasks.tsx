@@ -13,7 +13,12 @@ import { useAuth } from "../../src/context/AuthContext";
 import { useBuildingFeedback, useCompletionFeedback } from "../../src/context/CompletionFeedbackContext";
 import { buildingUpgrades } from "../../src/base/buildingProgress";
 import { completionEvent } from "../../src/feedback/completion";
-import type { CompletionResponse, Task, TasksResponse } from "../../src/types";
+import { startCompletionTrace } from "../../src/feedback/completionTrace";
+import { useGameFeedback } from "../../src/context/GameFeedbackContext";
+import type { CompletionResponse, Task, TaskOccurrence, TasksResponse } from "../../src/types";
+import { completeOccurrence } from "../../src/tasks/occurrences";
+import { monthWindow } from "../../src/tasks/calendar";
+import { useTaskCalendar } from "../../src/tasks/useTaskCalendar";
 import type { WorldResponse } from "../../src/types/progression";
 import type { TaskInput, TaskView } from "../../src/tasks/scheduling";
 import { playerCache } from "../../src/cache/playerData";
@@ -23,10 +28,16 @@ export default function TasksScreen() {
   const { user, refreshUser, triggerDashboardRefresh } = useAuth();
   const userId = user?.id;
   const celebrate = useCompletionFeedback();
+  const feedback = useGameFeedback();
   const { enqueue: enqueueBuildings } = useBuildingFeedback();
   const completing = useRef(false);
+  const confirmedCompletions = useRef(new Set<string>());
   const [data, setData] = useState(() => userId == null ? null : playerCache.peek(userId, "tasks"));
   const [view, setView] = useState<TaskView>("Today");
+  const [mode, setMode] = useState<"List" | "Calendar">("List");
+  const [month, setMonth] = useState("");
+  const [selectedDate, setSelectedDate] = useState("");
+  const [calendarFocused, setCalendarFocused] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [loading, setLoading] = useState(!data);
   const [busy, setBusy] = useState<string | null>(null);
@@ -34,6 +45,9 @@ export default function TasksScreen() {
   const [loadError, setLoadError] = useState("");
   const [reminderNotice, setReminderNotice] = useState("");
   const loadVersion = useRef(0);
+  const calendarMonth = mode === "Calendar" ? month || data?.time.date || "" : data?.time.date || "";
+  const range = calendarMonth ? monthWindow(calendarMonth) : { from: "", to: "" };
+  const calendar = useTaskCalendar(userId == null ? undefined : String(userId), data?.time, range.from, range.to, calendarFocused);
 
   const loadTasks = useCallback(async () => {
     if (userId == null) return;
@@ -60,11 +74,12 @@ export default function TasksScreen() {
   }, [userId]);
 
   useFocusEffect(useCallback(() => {
+    setCalendarFocused(true);
     void loadTasks();
     // Server dates remain authoritative across midnight, timezone changes and app resume.
     const timer = setInterval(() => { if (AppState.currentState === "active") void loadTasks(); }, 60_000);
     const subscription = AppState.addEventListener("change", state => { if (state === "active") void loadTasks(); });
-    return () => { clearInterval(timer); subscription.remove(); loadVersion.current++; };
+    return () => { setCalendarFocused(false); clearInterval(timer); subscription.remove(); loadVersion.current++; };
   }, [loadTasks]));
 
   async function createTask(input: TaskInput, savedTaskId?: string) {
@@ -76,7 +91,9 @@ export default function TasksScreen() {
       const taskId = await saveTask(input, savedTaskId);
       if (!current()) return;
       playerCache.invalidate(userId, ["tasks", "goals"]);
+      calendar.invalidate();
       await loadTasks();
+      void calendar.refresh(true);
       return taskId;
     } finally {
       setBusy(null);
@@ -89,35 +106,47 @@ export default function TasksScreen() {
       setBusy(task.taskId);
       playerCache.invalidate(userId, ["tasks", "goals"]);
       const current = playerCache.accountCurrent(userId);
-      await api.patch(apiRoutes.task(task.taskId), input);
+      await saveTask(input, task.taskId);
       if (!current()) return;
       playerCache.invalidate(userId, ["tasks", "goals"]);
+      calendar.invalidate();
       await loadTasks();
+      void calendar.refresh(true);
       return task.taskId;
     } finally { setBusy(null); }
   }
 
-  async function completeTask(task: Task) {
-    if (completing.current || busy !== null || !task.isDueToday) return;
+  async function completeTask(task: Task, occurrence?: TaskOccurrence) {
+    const requestId = JSON.stringify([task.taskId, task.repeatType === "NONE" ? "once" : data?.time.date]);
+    if (completing.current || busy !== null || (occurrence ? !occurrence.canComplete || occurrence.completed !== false : !task.isDueToday)
+      || userId == null || confirmedCompletions.current.has(requestId)) return;
     completing.current = true;
+    const trace = startCompletionTrace();
+    trace?.("tap");
+    feedback.interaction("tap");
+    const currentAccount = playerCache.accountCurrent(userId);
     try {
-      if (userId == null) return;
       setBusy(task.taskId);
       setCompletionError("");
+      trace?.("pending");
+      const previousWorld = playerCache.peek(userId, "world");
       playerCache.invalidate(userId);
-      const currentAccount = playerCache.accountCurrent(userId);
-      // Presentation-only reads: an unavailable world must never block earning rewards.
-      const readWorld = () => api.get<WorldResponse>(apiRoutes.world, { timeout: 3000 })
-        .then(response => response.data).catch(() => null);
-      const previousWorld = await readWorld();
-      const response = await api.post<CompletionResponse>(apiRoutes.completeTask(task.taskId), {});
+      trace?.("request");
+      const response = { data: occurrence ? await completeOccurrence(String(userId), occurrence)
+        : (await api.post<CompletionResponse>(apiRoutes.completeTask(task.taskId), {}, { expectedUserId: String(userId) } as AxiosRequestConfig)).data };
+      trace?.("response");
       if (!currentAccount()) return;
+      confirmedCompletions.current.add(requestId);
+      confirmedCompletions.current.add(completionEvent(response.data).id);
       playerCache.invalidate(userId);
+      calendar.invalidate();
       loadVersion.current++; // A pre-completion background read must not undo this confirmed result.
       const cached = playerCache.peek(userId, "tasks");
       if (cached) {
-        const confirmed = { ...cached, tasks: cached.tasks.map(item => item.taskId === task.taskId
-          ? { ...item, ...response.data.task } : item) };
+        const tasks = cached.tasks.map(item => item.taskId === task.taskId ? { ...item, ...response.data.task } : item);
+        const confirmed = { ...cached, tasks, summary: { ...cached.summary,
+          dueToday: tasks.filter(item => !item.archived && item.isDueToday).length,
+          completedToday: tasks.filter(item => !item.archived && item.completedToday).length } };
         playerCache.set(userId, "tasks", confirmed);
         setData(confirmed);
       }
@@ -125,17 +154,27 @@ export default function TasksScreen() {
       if (profile) playerCache.set(userId, "profile", { ...profile, xp: response.data.player.xp, coins: response.data.player.coins,
         level: response.data.progression.level, xpIntoLevel: response.data.progression.xpIntoLevel,
         xpForNextLevel: response.data.progression.xpForNextLevel, xpToNextLevel: response.data.progression.xpToNextLevel });
-      celebrate(response.data, user);
-      // A refresh failure cannot undo a confirmed completion or its feedback.
-      await Promise.allSettled([loadTasks(), refreshUser(), readWorld().then(world => {
-        enqueueBuildings({ id: completionEvent(response.data).id, upgrades: buildingUpgrades(previousWorld, world) });
-      })]);
+      trace?.("state");
+      celebrate(response.data, user, trace);
       triggerDashboardRefresh();
+      // Presentation and reconciliation never hold the mutation lock. A newer
+      // mutation/account supersedes this optional building read and stale GETs.
+      const worldCurrent = playerCache.checkpoint(userId, "world");
+      void Promise.allSettled([loadTasks(), calendar.refresh(true), refreshUser(), api.get<WorldResponse>(apiRoutes.world, { timeout: 3000 })
+        .then(({ data: world }) => {
+          if (currentAccount() && worldCurrent()) enqueueBuildings({ id: completionEvent(response.data).id,
+            upgrades: buildingUpgrades(previousWorld, world) });
+        })]);
     } catch (error) {
+      if (!currentAccount()) return;
+      trace?.("failed");
+      feedback.failure();
       const failure = apiError(error, "Could not complete the task.");
       setCompletionError(failure.message);
       showGameNotice("Tasks", failure.message, "error");
-      if (failure.code === "TASK_ALREADY_COMPLETED") await loadTasks();
+      if (["TASK_ALREADY_COMPLETED", "TASK_SCHEDULE_CHANGED", "TASK_OCCURRENCE_CHANGED", "OCCURRENCE_NOT_TODAY"].includes(failure.code ?? "")) {
+        calendar.invalidate(); void calendar.refresh(true); void loadTasks();
+      }
     } finally {
       completing.current = false;
       setBusy(null);
@@ -151,7 +190,9 @@ export default function TasksScreen() {
       await api.delete(apiRoutes.task(task.taskId));
       if (!current()) return;
       playerCache.invalidate(userId, ["tasks", "goals"]);
+      calendar.invalidate();
       await loadTasks();
+      void calendar.refresh(true);
     } catch (error) {
       showGameNotice("Tasks", apiError(error, "Could not archive the task.").message, "error");
     } finally {
@@ -160,11 +201,16 @@ export default function TasksScreen() {
   }
 
   return <TasksContent data={data} view={view} editing={editing} loading={loading} busy={busy}
+    calendar={{ ...calendar, mode, month: calendarMonth, selectedDate: selectedDate || data?.time.date || "",
+      onMode: value => { setMode(value); setEditing(null); },
+      onMonth: value => { setMonth(value); setSelectedDate(value); setEditing(null); },
+      onSelect: value => { setSelectedDate(value); setEditing(null); } }}
     loadError={loadError} completionError={completionError} reminderNotice={reminderNotice}
     onView={option => { setView(option); setEditing(null); }} onRetry={() => void loadTasks()}
-    onComplete={task => void completeTask(task)} onEdit={task => setEditing(task.taskId)}
+    onComplete={(task, occurrence) => void completeTask(task, occurrence)} onEdit={task => setEditing(task.taskId)}
     onArchive={task => void archiveTask(task)}
-    createEditor={<TaskEditor tone="parchment" time={data?.time} disabled={busy !== null || !data} onSave={createTask} />}
+    renderCreateEditor={creationModal => <TaskEditor tone="parchment" creationModal={creationModal} time={data?.time}
+      disabled={busy !== null || !data} onSave={createTask} onReminderNotice={setReminderNotice} />}
     renderEditor={task => <TaskEditor tone="parchment" task={task} time={data?.time} disabled={busy !== null}
       onSave={input => editTask(task, input)} onCancel={() => setEditing(null)} onReminderNotice={setReminderNotice} />} />;
 }

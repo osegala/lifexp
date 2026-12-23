@@ -19,7 +19,7 @@ import {
     unauthorized
 } from "/opt/nodejs/http.mjs";
 import { validateTaskPatch } from "/opt/nodejs/task-input.mjs";
-import { resolveTaskReward, rewardForTaskSize } from "/opt/nodejs/task-rewards.mjs";
+import { resolveTaskReward, rewardForTaskSize } from "./task-rewards.mjs";
 import { notificationWakeups } from "/opt/nodejs/notification-wakeup.mjs";
 
 const client = new DynamoDBClient({});
