@@ -25,7 +25,7 @@ const time = { date: "2026-10-13", weekday: "TUE", timeZone: "America/New_York" 
 const task = (taskId: string, title: string, fields: Partial<Task> = {}): Task => ({
   taskId, title, description: null, taskSize: "NORMAL", repeatType: "NONE", repeatDays: [],
   active: true, archived: false, completed: false, completedToday: false, isScheduledToday: true, isDueToday: true,
-  currentStreak: 0, bestStreak: 0, xpReward: 35, coinReward: 4, ...fields,
+  currentStreak: 0, bestStreak: 0, xpReward: 35, coinReward: 5, ...fields,
 });
 const fixtures = [
   task("read", "Read a chapter", { description: "Make a little room for a good book.", repeatType: "DAILY", dueTime: "09:00", currentStreak: 3, bestStreak: 8 }),
@@ -81,7 +81,7 @@ function PreviewTasks() {
       completionError={failure} reminderNotice={notice} onRetry={() => setState("Normal")}
       onView={value => { setView(value); setEditing(null); }} onComplete={complete} onEdit={row => setEditing(row.taskId)}
       onArchive={row => { setRows(current => current.filter(item => item.taskId !== row.taskId)); setNotice("Preview task archived locally."); }}
-      createEditor={<TaskEditor tone="parchment" time={time} disabled={busy !== null || state === "Loading"} onSave={save} />}
+      renderCreateEditor={creationModal => <TaskEditor tone="parchment" creationModal={creationModal} time={time} disabled={busy !== null || state === "Loading"} onSave={save} />}
       renderEditor={row => <TaskEditor tone="parchment" task={row} time={time} disabled={busy !== null}
         onSave={input => save(input, row.taskId)} onCancel={() => setEditing(null)} onReminderNotice={setNotice} />} />
     </View>

@@ -10,22 +10,36 @@ export const TASK_SIZE_OPTIONS: { value: TaskSize; label: string; xp: number }[]
   { value: "BIG", label: "Big", xp: 75 },
 ];
 export type TaskView = "Today" | "Upcoming" | "All";
-export type TaskInput = Pick<Task, "title" | "description" | "taskSize" | "repeatType" | "repeatDays" | "startDate" | "dueTime">;
+export type TaskInput = Pick<Task, "title" | "description" | "taskSize" | "repeatType" | "repeatDays" | "startDate" | "endDate" | "dueTime">;
 
-export function recurrenceLabel(task: Pick<Task, "repeatType" | "repeatDays" | "startDate">) {
+// Phase 3 explicitly advertises newScheduleWrites=false. A build variant is not
+// proof that the deployed writers AND notification worker can enforce bounds.
+export const recurringEndDatesEnabled = false;
+
+export function recurrenceLabel(task: Pick<Task, "repeatType" | "repeatDays" | "startDate" | "endDate">) {
   if (task.repeatType === "NONE") return "Does not repeat";
-  if (task.repeatType === "DAILY") return "Daily";
-  if (task.repeatType === "MONTHLY") return `Monthly · day ${Number(task.startDate?.slice(8))}`;
+  const end = task.endDate ? ` · through ${task.endDate}` : "";
+  if (task.repeatType === "DAILY") return `Daily${end}`;
+  if (task.repeatType === "MONTHLY") return `Monthly · day ${Number(task.startDate?.slice(8))}${end}`;
   const days = WEEKDAYS.filter(day => task.repeatDays.includes(day));
-  return days.length === 1 ? `Every ${DAY_NAMES[WEEKDAYS.indexOf(days[0])]}`
-    : days.map(day => day[0] + day.slice(1).toLowerCase()).join(", ");
+  return (days.length === 1 ? `Every ${DAY_NAMES[WEEKDAYS.indexOf(days[0])]}`
+    : days.map(day => day[0] + day.slice(1).toLowerCase()).join(", ")) + end;
 }
 
-export function tasksForView(tasks: Task[], view: TaskView, serverDate: string) {
+export function tasksForView(tasks: Task[], view: TaskView, serverDate: string, includeCompletedToday = false) {
   return tasks.filter(task => !task.archived && (view === "All"
-    || (view === "Today" ? task.active && task.isDueToday
+    || (view === "Today" ? task.active && (task.isDueToday || (includeCompletedToday && task.completedToday))
       : task.active && !!task.nextScheduledDate && task.nextScheduledDate > serverDate)))
-    .sort((a, b) => (view === "Upcoming" ? (a.nextScheduledDate ?? "").localeCompare(b.nextScheduledDate ?? "") : 0)
+    .sort((a, b) => (view === "Today" && includeCompletedToday ? Number(a.completedToday) - Number(b.completedToday) : 0)
+      || (view === "Upcoming" ? (a.nextScheduledDate ?? "").localeCompare(b.nextScheduledDate ?? "") : 0)
       || (a.dueTime ?? "24:00").localeCompare(b.dueTime ?? "24:00")
       || a.title.localeCompare(b.title));
+}
+
+/** Completion belongs to the displayed local date, never every row of a series. */
+export function occurrenceCompleted(task: Task, occurrenceDate: string | null | undefined, serverDate: string) {
+  if (!occurrenceDate || !serverDate || occurrenceDate > serverDate) return false;
+  if (task.repeatType === "NONE") return task.completed || (occurrenceDate === serverDate && task.completedToday);
+  return task.lastCompletedDate ? task.lastCompletedDate === occurrenceDate
+    : occurrenceDate === serverDate && task.completedToday;
 }

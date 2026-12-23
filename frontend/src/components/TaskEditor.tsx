@@ -1,10 +1,10 @@
 import GameNotice from "./ui/GameNotice";
 import { useRef, useState } from "react";
-import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { apiError } from "../api/client";
 import { colors, radius, spacing, uiTheme as ui } from "../theme/theme";
 import type { Task, TaskSize, TasksResponse } from "../types";
-import { DAY_NAMES, TASK_SIZE_OPTIONS, WEEKDAYS, type TaskInput } from "../tasks/scheduling";
+import { DAY_NAMES, TASK_SIZE_OPTIONS, WEEKDAYS, recurringEndDatesEnabled, type TaskInput } from "../tasks/scheduling";
 import ButtonSurface, { buttonHitArea } from "./ui/ButtonSurface";
 import LifeInput from "./LifeInput";
 import ScheduleInput from "./ScheduleInput";
@@ -12,6 +12,7 @@ import { formatDate, formatTime } from "../utils/dateFormat";
 import { UiPressable } from "./ui/Primitives";
 import { useTaskReminder } from "../notifications/useTaskReminder";
 import { REMINDER_OPTIONS, reminderTiming } from "../notifications/model";
+import TaskCreateModal, { type TaskCreationPresentation } from "./TaskCreateModal";
 
 type RepeatChoice = Task["repeatType"] | "CUSTOM";
 const REPEAT_OPTIONS: { value: RepeatChoice; label: string }[] = [
@@ -20,7 +21,7 @@ const REPEAT_OPTIONS: { value: RepeatChoice; label: string }[] = [
   { value: "CUSTOM", label: "Custom weekdays" },
 ];
 
-export default function TaskEditor({ task, time, disabled, onSave, onCancel, onReminderNotice, suggestions, onBusyChange, tone = "legacy" }: {
+export default function TaskEditor({ task, time, disabled, onSave, onCancel, onReminderNotice, suggestions, onBusyChange, creationModal, tone = "legacy" }: {
   tone?: "legacy" | "parchment";
   task?: Task;
   time?: TasksResponse["time"];
@@ -30,9 +31,12 @@ export default function TaskEditor({ task, time, disabled, onSave, onCancel, onR
   onReminderNotice?: (message: string) => void;
   suggestions?: readonly string[];
   onBusyChange?: (busy: boolean) => void;
+  creationModal?: TaskCreationPresentation;
 }) {
   const styles = tone === "parchment" ? parchmentStyles : legacyStyles;
   const Action = tone === "parchment" ? UiPressable : Pressable;
+  const selectionFeedback = tone === "parchment" ? { feedback: "selection" as const } : {};
+  const buttonFeedback = tone === "parchment" ? { feedback: "button" as const } : {};
   const inputAppearance = tone === "parchment" ? { tone: "parchment" as const, style: parchmentStyles.input, placeholderTextColor: ui.colors.subduedText } : {};
   const [title, setTitle] = useState(task?.title ?? "");
   const [description, setDescription] = useState(task?.description ?? "");
@@ -40,6 +44,7 @@ export default function TaskEditor({ task, time, disabled, onSave, onCancel, onR
   const [repeat, setRepeat] = useState<RepeatChoice>(task?.repeatType === "WEEKLY" && task.repeatDays.length > 1 ? "CUSTOM" : task?.repeatType ?? "NONE");
   const [days, setDays] = useState(task?.repeatDays ?? []);
   const [startDate, setStartDate] = useState(task?.startDate ?? "");
+  const [endDate, setEndDate] = useState(task?.endDate ?? "");
   const [dueTime, setDueTime] = useState(task?.dueTime ?? "");
   const [scheduleOpen, setScheduleOpen] = useState(!!task);
   const [error, setError] = useState("");
@@ -47,10 +52,12 @@ export default function TaskEditor({ task, time, disabled, onSave, onCancel, onR
   const savingRef = useRef(false);
   const savedTaskId = useRef<string | undefined>(task?.taskId);
   const reminder = useTaskReminder(task?.taskId);
-  const locked = disabled || saving;
+  const readOnlySchedule = !recurringEndDatesEnabled && !!task?.endDate;
+  const locked = disabled || saving || readOnlySchedule;
 
   function selectRepeat(value: RepeatChoice) {
     setRepeat(value);
+    if (value === "NONE") setEndDate("");
     if (value === "WEEKLY") setDays([days[0] ?? time?.weekday ?? "MON"]);
     else if (value !== "CUSTOM") setDays([]);
     if (value === "MONTHLY" && !startDate) setStartDate(time?.date ?? "");
@@ -58,8 +65,10 @@ export default function TaskEditor({ task, time, disabled, onSave, onCancel, onR
 
   async function save() {
     if (locked || savingRef.current) return;
+    Keyboard.dismiss();
     const date = startDate.trim();
     const clock = dueTime.trim();
+    const end = !recurringEndDatesEnabled || repeat === "NONE" ? "" : endDate.trim();
     if (!title.trim()) return setError("Enter a task title.");
     if ((repeat === "WEEKLY" || repeat === "CUSTOM") && !days.length) return setError("Choose at least one weekday.");
     if (repeat === "MONTHLY" && !date) return setError("Choose a start date for the monthly task.");
@@ -67,6 +76,16 @@ export default function TaskEditor({ task, time, disabled, onSave, onCancel, onR
       || !Number.isFinite(Date.parse(`${date}T00:00:00Z`))
       || new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) !== date)) return setError("Enter a valid date, such as Oct 20, 2026.");
     if (clock && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(clock)) return setError("Enter a valid time, such as 9:00 AM.");
+    if (end && (!/^\d{4}-\d{2}-\d{2}$/.test(end) || end < "1900-01-01" || end > "9998-12-31"
+      || !Number.isFinite(Date.parse(`${end}T00:00:00Z`))
+      || new Date(`${end}T00:00:00Z`).toISOString().slice(0, 10) !== end)) return setError("Enter a valid end date.");
+    const created = end && !date && task?.createdAt ? new Date(task.createdAt) : undefined;
+    const parts = created && Number.isFinite(created.getTime()) && time?.timeZone
+      ? new Intl.DateTimeFormat("en-US", { timeZone: time.timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(created) : [];
+    const part = (type: string) => parts.find(value => value.type === type)?.value;
+    const createdDay = parts.length ? `${part("year")}-${part("month")}-${part("day")}` : undefined;
+    const recurrenceStart = date || createdDay || time?.date;
+    if (end && (!recurrenceStart || end < recurrenceStart)) return setError("The end date must be on or after the start date.");
     if (reminder.loading || reminder.error) return setError("Load the saved reminder before saving. Use Retry reminders below.");
     try { reminderTiming(reminder.choice, reminder.clock, clock); } catch (failure) { return setError((failure as Error).message); }
     savingRef.current = true;
@@ -74,23 +93,26 @@ export default function TaskEditor({ task, time, disabled, onSave, onCancel, onR
     onBusyChange?.(true);
     setError("");
     let taskSaved = false;
+    let creationConfirmed = false;
     try {
       const id = await onSave({ title: title.trim(), description: description.trim() || null, taskSize,
         repeatType: repeat === "CUSTOM" ? "WEEKLY" : repeat,
         repeatDays: repeat === "WEEKLY" || repeat === "CUSTOM" ? WEEKDAYS.filter(day => days.includes(day)) : [],
-        startDate: date || null, dueTime: clock || null }, savedTaskId.current);
+        startDate: date || null, ...(recurringEndDatesEnabled && (end || task?.endDate) ? { endDate: end || null } : {}), dueTime: clock || null }, savedTaskId.current);
+      if (creationModal && !id) throw new Error("Could not confirm the saved quest. Your draft is still here.");
       savedTaskId.current = id || savedTaskId.current;
       taskSaved = true;
       if (savedTaskId.current) {
         const message = await reminder.save(savedTaskId.current, clock);
         // Keep permission status visible when the edit form closes after saving.
-        if (task && message) onReminderNotice?.(message);
+        if ((task || creationModal) && message) onReminderNotice?.(message);
       }
       if (task) onCancel?.();
       if (!task) {
         setTitle(""); setDescription(""); setTaskSize("NORMAL"); setRepeat("NONE");
-        setDays([]); setStartDate(""); setDueTime(""); setScheduleOpen(false);
+        setDays([]); setStartDate(""); setEndDate(""); setDueTime(""); setScheduleOpen(false);
         savedTaskId.current = undefined; reminder.reset();
+        creationConfirmed = true;
       }
     } catch (failure) {
       setError(taskSaved ? "The task was saved, but its reminder could not be saved. Retry; this will not create another task." : apiError(failure, "Could not save the task. Your changes are still here.").message);
@@ -99,11 +121,13 @@ export default function TaskEditor({ task, time, disabled, onSave, onCancel, onR
       setSaving(false);
       onBusyChange?.(false);
     }
+    if (creationConfirmed) creationModal?.onClose();
   }
 
-  return <View style={styles.form}>
-    <Text accessibilityRole="header" aria-level={2} style={styles.heading}>{task ? "Edit task" : "Add a task"}</Text>
-    {suggestions && <View style={styles.options}>{suggestions.map(suggestion => <Action key={suggestion}
+  const form = <View style={styles.form}>
+    {!creationModal && <Text accessibilityRole="header" aria-level={2} style={styles.heading}>{task ? "Edit task" : "Add a task"}</Text>}
+    {readOnlySchedule && <GameNotice title="Saved schedule" message="Editing this repeating task is unavailable in this version. You can still view or archive it." variant="info" />}
+    {suggestions && <View style={styles.options}>{suggestions.map(suggestion => <Action key={suggestion} {...selectionFeedback}
       accessibilityRole="button" accessibilityLabel={`Use suggestion: ${suggestion}`} accessibilityState={{ disabled: locked }}
       disabled={locked} onPress={() => setTitle(suggestion)} style={styles.chip}>
       <Text style={styles.chipText}>{suggestion}</Text>
@@ -113,42 +137,62 @@ export default function TaskEditor({ task, time, disabled, onSave, onCancel, onR
     {tone === "parchment" && <Text style={styles.label}>Description (optional)</Text>}
     <LifeInput {...inputAppearance} accessibilityLabel="Description (optional)" placeholder="Description (optional)" maxLength={2000} value={description} onChangeText={setDescription} editable={!locked} />
     <Text style={styles.label}>Task size</Text>
-    <View style={styles.options}>{TASK_SIZE_OPTIONS.map(option => <Action key={option.value} accessibilityRole="button"
+    <View style={styles.options}>{TASK_SIZE_OPTIONS.map(option => <Action key={option.value} {...selectionFeedback} accessibilityRole="button"
       accessibilityLabel={`${option.label}, ${option.xp} XP`} accessibilityState={{ selected: taskSize === option.value, disabled: locked }}
       aria-pressed={tone === "parchment" ? taskSize === option.value : undefined}
       disabled={locked} onPress={() => setTaskSize(option.value)} style={[styles.sizeChip, taskSize === option.value && styles.selected]}>
       <Text style={[styles.chipText, taskSize === option.value && styles.selectedText]}>{option.label}</Text>
       <Text style={[styles.reward, taskSize === option.value && styles.selectedText]}>+{option.xp} XP</Text>
     </Action>)}</View>
-    <Action accessibilityRole="button" accessibilityLabel="Schedule options" accessibilityState={{ expanded: scheduleOpen, disabled: locked }}
+    <Action {...selectionFeedback} accessibilityRole="button" accessibilityLabel="Schedule options" accessibilityState={{ expanded: scheduleOpen, disabled: locked }}
       disabled={locked} onPress={() => setScheduleOpen(value => !value)} style={styles.chip}>
       <Text style={styles.chipText}>Schedule · {REPEAT_OPTIONS.find(option => option.value === repeat)?.label}{dueTime ? ` · ${formatTime(dueTime)}` : ""} {scheduleOpen ? "−" : "+"}</Text>
     </Action>
     {scheduleOpen && <>
     <Text style={styles.label}>Repeat</Text>
-    <View style={styles.options}>{REPEAT_OPTIONS.map(option => <Action key={option.value} accessibilityRole="button"
+    <View style={styles.options}>{REPEAT_OPTIONS.map(option => <Action key={option.value} {...selectionFeedback} accessibilityRole="button"
       accessibilityLabel={`Repeat: ${option.label}`} accessibilityState={{ selected: repeat === option.value, disabled: locked }} disabled={locked}
       aria-pressed={tone === "parchment" ? repeat === option.value : undefined}
       onPress={() => selectRepeat(option.value)} style={[styles.chip, repeat === option.value && styles.selected]}>
       <Text style={[styles.chipText, repeat === option.value && styles.selectedText]}>{option.label}</Text>
     </Action>)}</View>
-    {(repeat === "WEEKLY" || repeat === "CUSTOM") && <View style={styles.options}>{WEEKDAYS.map((day, index) => <Action key={day}
+    {(repeat === "WEEKLY" || repeat === "CUSTOM") && <View style={styles.options}>{WEEKDAYS.map((day, index) => <Action key={day} {...selectionFeedback}
       accessibilityRole="checkbox" accessibilityLabel={DAY_NAMES[index]} accessibilityState={{ checked: days.includes(day), disabled: locked }} disabled={locked}
       aria-checked={tone === "parchment" ? days.includes(day) : undefined}
       onPress={() => setDays(current => repeat === "WEEKLY" ? [day] : current.includes(day) ? current.filter(value => value !== day) : [...current, day])}
       style={[styles.chip, days.includes(day) && styles.selected]}>
       <Text style={[styles.chipText, days.includes(day) && styles.selectedText]}>{DAY_NAMES[index].slice(0, 3)}</Text>
     </Action>)}</View>}
+    {repeat === "NONE" && <>
+      <Text style={styles.label}>Start date (separate field unavailable)</Text>
+      <ScheduleInput kind="date" {...inputAppearance} accessibilityLabel="Separate start date, unavailable until scheduling update" value="" onChangeText={() => {}} placeholder="Not available yet" editable={false} />
+    </>}
     <Text style={styles.label}>{repeat === "NONE" ? "Due date (optional)" : repeat === "MONTHLY" ? "Start date" : "Start date (optional)"}</Text>
     <ScheduleInput kind="date" {...inputAppearance} accessibilityLabel={repeat === "NONE" ? "Due date, optional" : "Start date"} placeholder={time?.date ? formatDate(time.date, { year: true }) : "Oct 20, 2026"}
       value={startDate} onChangeText={setStartDate} autoCapitalize="none" autoCorrect={false} editable={!locked} />
-    <Text style={styles.hint}>{repeat === "MONTHLY" ? " Shorter months use their last day, then return to the original day." : repeat !== "NONE" ? " Leave blank to start today." : " Leave blank for an unscheduled task."}</Text>
+    <Text style={styles.hint}>{repeat === "MONTHLY" ? " Shorter months use their last day, then return to the original day." : repeat !== "NONE" ? " Leave blank to start today." : " Leave blank for an unscheduled task. This existing date also controls earliest availability; saved dates keep their original meaning."}</Text>
+    {repeat !== "NONE" && <>
+      <Text style={styles.label}>Due date (separate field unavailable)</Text>
+      <ScheduleInput kind="date" {...inputAppearance} accessibilityLabel="Separate due date, unavailable until scheduling update" value="" onChangeText={() => {}} placeholder="Not available yet" editable={false} />
+    </>}
+    {recurringEndDatesEnabled && repeat !== "NONE" && <>
+      <Text style={styles.label}>Repeat until (optional)</Text>
+      <ScheduleInput kind="date" {...inputAppearance} accessibilityLabel="Repeat end date, optional" placeholder="Never ends"
+        value={endDate} onChangeText={setEndDate} autoCapitalize="none" autoCorrect={false} editable={!locked} />
+      <Text style={styles.hint}>Leave blank to keep repeating. The selected day is included; past completions stay saved.</Text>
+    </>}
+    {!recurringEndDatesEnabled && repeat !== "NONE" && <>
+      <Text style={styles.label}>Recurrence end date (unavailable)</Text>
+      <ScheduleInput kind="date" {...inputAppearance} accessibilityLabel="Recurrence end date, unavailable until notification scheduling update"
+        value={endDate} onChangeText={() => {}} placeholder="Not available yet" editable={false} />
+      <Text style={styles.hint}>Separate dates and recurrence bounds need compatible server writers and reminders. These fields cannot be saved yet.</Text>
+    </>}
     <Text style={styles.label}>Due time (optional)</Text>
     <ScheduleInput kind="time" {...inputAppearance} accessibilityLabel="Due time, optional" placeholder="9:00 AM" value={dueTime} onChangeText={setDueTime}
       autoCapitalize="none" autoCorrect={false} editable={!locked} />
     <Text style={styles.hint}>Times use {time?.timeZone ?? "your profile timezone"}. Complete anytime on a scheduled day.</Text>
     <Text style={styles.label}>Reminder</Text>
-    <View style={styles.options}>{REMINDER_OPTIONS.map(option => <Action key={option.value} accessibilityRole="button"
+    <View style={styles.options}>{REMINDER_OPTIONS.map(option => <Action key={option.value} {...selectionFeedback} accessibilityRole="button"
       accessibilityLabel={`Reminder: ${option.label}`} accessibilityState={{ selected: reminder.choice === option.value, disabled: locked || reminder.loading || !!reminder.error }}
       aria-pressed={tone === "parchment" ? reminder.choice === option.value : undefined}
       disabled={locked || reminder.loading || !!reminder.error} onPress={() => reminder.setChoice(option.value)} style={[styles.chip, reminder.choice === option.value && styles.selected]}>
@@ -160,17 +204,23 @@ export default function TaskEditor({ task, time, disabled, onSave, onCancel, onR
     </>}
     {reminder.loading && <Text style={styles.hint}>Loading saved reminder…</Text>}
     {!!reminder.error && <><GameNotice title="Reminder unavailable" message={reminder.error} variant="error" />
-      <Action accessibilityRole="button" onPress={reminder.retry} style={styles.chip}><Text style={styles.chipText}>Retry reminders</Text></Action></>}
+      <Action {...buttonFeedback} accessibilityRole="button" onPress={reminder.retry} style={styles.chip}><Text style={styles.chipText}>Retry reminders</Text></Action></>}
     {!!reminder.notice && <GameNotice title="Reminder status" message={reminder.notice} variant="info" />}
     {task && <Text style={styles.hint}>Changing the schedule starts a new task streak. Past completions and your best streak stay saved.</Text>}
     {!!error && <GameNotice title="Task not saved" message={error} variant="error" />}
-    <Action accessibilityRole="button" accessibilityState={{ disabled: locked, busy: saving }} disabled={locked} onPress={() => void save()}
+    <Action {...buttonFeedback} accessibilityRole="button" accessibilityState={{ disabled: locked, busy: saving }} disabled={locked} onPress={() => void save()}
       style={[styles.save, locked && styles.disabled, tone === "parchment" && buttonHitArea]}>
       {tone === "parchment" && <ButtonSurface disabled={locked} />}<Text style={[styles.saveText, tone === "parchment" && locked && parchmentStyles.disabledText]}>{saving ? "Saving…" : task ? "Save changes" : "Add task"}</Text></Action>
-    {onCancel && <Action accessibilityRole="button" accessibilityLabel="Cancel task editing" disabled={locked} onPress={onCancel} style={styles.chip}>
+    {onCancel && <Action {...buttonFeedback} accessibilityRole="button" accessibilityLabel="Cancel task editing" disabled={disabled || saving} onPress={onCancel} style={styles.chip}>
       <Text style={styles.chipText}>Cancel</Text>
     </Action>}
   </View>;
+  // Form state lives above Modal: dismissing/reopening never loses a draft or
+  // an already-created task ID retained after a reminder failure.
+  return creationModal ? <TaskCreateModal {...creationModal} busy={saving} onClose={() => {
+    if (savingRef.current) return;
+    Keyboard.dismiss(); creationModal.onClose();
+  }}>{form}</TaskCreateModal> : form;
 }
 
 const legacyStyles = StyleSheet.create({
