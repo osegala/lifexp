@@ -249,3 +249,62 @@ test("end boundary follows profile dates through DST, zone changes and duplicate
   assert.throws(() => complete({ ...task, lastCompletedDate: "2026-11-01" }, "2026-11-01"), { code: "TASK_ALREADY_COMPLETED" });
   assert.throws(() => complete(task, "2026-11-02"), { code: "TASK_NOT_DUE" });
 });
+
+test("end dates reject malformed dates, one-offs and invalid merged rules before writes", async () => {
+  const f = apiFixture();
+  for (const endDate of ["", "2026-02-29", "2026-10-04", "2026-10-05T03:00Z", "9999-01-01", 1, false]) {
+    const result = await f.call("create-task", { title: "Read", ...daily, endDate });
+    assert.equal(result.error.code, "INVALID_END_DATE");
+    assert.throws(() => input.validateTaskPatch({ endDate }, daily), { code: "INVALID_END_DATE" });
+  }
+  assert.throws(() => input.validateTaskCreate({ title: "Once", endDate: daily.startDate }), { code: "INVALID_END_DATE" });
+  assert.throws(() => input.validateTaskPatch({ repeatType: "NONE", endDate: daily.startDate }, daily), { code: "INVALID_END_DATE" });
+  assert.throws(() => input.validateTaskPatch({ startDate: null }, { ...monthly, endDate: "2026-12-31" }), { code: "INVALID_START_DATE" });
+  assert.equal(f.writes.length, 0);
+});
+
+test("bounded writes use the profile day, preserve expired series and resume without changing rewards", async () => {
+  const f = apiFixture();
+  const create = endDate => f.call("create-task", { title: "Read", repeatType: "DAILY", endDate });
+  assert.equal((await create("2026-10-03")).error.code, "INVALID_END_DATE");
+  const created = await create("2026-10-04");
+  assert.equal(created.status, 201);
+  assert.equal(created.startDate, created.endDate);
+  const item = f.items.get("TASK#" + created.taskId);
+  assert.deepEqual(item.endDate, { S: "2026-10-04" });
+  const patch = body => f.call("update-task", body, created.taskId);
+  const list = () => f.call("get-tasks");
+  assert.equal((await list()).tasks[0].isDueToday, true);
+  Object.assign(item, { lastCompletedDate: { S: "2026-10-04" }, currentStreak: { N: "4" }, bestStreak: { N: "7" } });
+  const before = structuredClone(item);
+  f.setNow("2026-10-05T04:00:00Z");
+  const expired = (await list()).tasks[0];
+  assert.equal(expired.isDueToday, false);
+  assert.equal(expired.nextScheduledDate, null);
+  assert.equal((await patch({ title: "Rename" })).endDate, created.endDate);
+  assert.equal((await patch({ startDate: "2026-10-05" })).error.code, "INVALID_END_DATE");
+  f.conflict();
+  assert.equal((await patch({ endDate: null })).error.code, "TASK_CHANGED");
+  assert.deepEqual(item.endDate, before.endDate);
+  assert.equal((await patch({ endDate: "2026-10-05" })).endDate, "2026-10-05");
+  assert.equal((await list()).tasks[0].isDueToday, true);
+  assert.equal((await patch({ endDate: null })).endDate, null);
+  assert.ok(!Object.hasOwn(item, "endDate"));
+  for (const field of ["lastCompletedDate", "currentStreak", "bestStreak", "xpReward", "coinReward", "completed"]) {
+    assert.deepEqual(item[field], before[field]);
+  }
+});
+
+test("legacy weekly series use local creation day when unanchored and drop the bound on conversion", async () => {
+  const f = apiFixture();
+  const { taskId } = await f.call("create-task", { title: "Read", ...weekly });
+  const item = f.items.get("TASK#" + taskId);
+  delete item.startDate;
+  assert.ok(!Object.hasOwn(item, "endDate"));
+  f.setNow("2026-10-09T12:00:00Z");
+  const patch = body => f.call("update-task", body, taskId);
+  assert.equal((await patch({ endDate: "2026-10-03" })).error.code, "INVALID_END_DATE");
+  assert.equal((await patch({ endDate: "2026-10-04" })).status, 200);
+  assert.equal((await patch({ repeatType: "NONE" })).endDate, null);
+  assert.ok(!Object.hasOwn(item, "endDate"));
+});

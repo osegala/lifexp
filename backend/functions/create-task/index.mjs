@@ -32,9 +32,14 @@ export const handler = async (event) => {
         return handleApiError(error, "Create task active player check failed");
     }
 
+    const instant = new Date();
+    const now = instant.toISOString();
     let input;
     try {
-        input = validateTaskCreate(parseJsonBody(event));
+        const body = parseJsonBody(event);
+        const today = body?.endDate != null && body.startDate == null
+            ? localDate(instant, profile.timeZone?.S ?? "UTC") : undefined;
+        input = validateTaskCreate(body, { today });
     } catch (error) {
         return handleApiError(error, "Create task validation failed");
     }
@@ -44,10 +49,9 @@ export const handler = async (event) => {
         ? createHash("sha256").update(`${userId}:${input.clientRequestId}`).digest("hex")
         : randomUUID();
     const requestHash = createHash("sha256").update(JSON.stringify(input)).digest("hex");
-    const now = new Date().toISOString();
     const { repeatType, repeatDays } = input;
     const startDate = input.startDate ?? (repeatType !== "NONE"
-        ? localDate(new Date(now), profile.timeZone?.S ?? "UTC") : null);
+        ? localDate(instant, profile.timeZone?.S ?? "UTC") : null);
     const reward = rewardForTaskSize(input.taskSize);
     const userPk = `USER#${userId}`;
     const item = {
@@ -73,6 +77,7 @@ export const handler = async (event) => {
         item.description = { S: input.description };
     }
     if (startDate) item.startDate = { S: startDate };
+    if (input.endDate) item.endDate = { S: input.endDate };
     if (input.dueTime) item.dueTime = { S: input.dueTime };
     if (input.clientRequestId) item.createRequestHash = { S: requestHash };
 
@@ -91,6 +96,7 @@ export const handler = async (event) => {
             repeatType,
             repeatDays,
             startDate,
+            endDate: input.endDate ?? null,
             dueTime: input.dueTime ?? null,
             active: item.active.BOOL,
             completed: false,

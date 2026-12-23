@@ -164,7 +164,7 @@ async function calendarPage(userPk, range, includeArchived, today, timeZone) {
     return {
         ...listResponse(tasks, includeArchived, today, timeZone),
         calendar: { from: range.from, to: range.to, summaryScope: "PAGE", historyScope: "CURRENT_RULE_WITH_CONFIRMED_COMPLETIONS" },
-        capabilities: { occurrenceReads: true, dateSpecificCompletion: true, newScheduleWrites: false,
+        capabilities: { recurringEndDates: true, occurrenceReads: true, dateSpecificCompletion: true, newScheduleWrites: false,
             maxRangeDays: MAX_CALENDAR_DAYS, maxTasksPerPage: MAX_CALENDAR_TASKS },
         occurrences,
         pagination: { nextCursor: result.LastEvaluatedKey
@@ -209,7 +209,11 @@ export const handler = async (event) => {
         const allTasks = (await queryTasks(userPk))
             .map((item) => taskResponse(item, today, timeZone))
             .sort((left, right) => (right.createdAt ?? "").localeCompare(left.createdAt ?? ""));
-        return response(200, listResponse(allTasks, includeArchived, today, timeZone));
+        const result = listResponse(allTasks, includeArchived, today, timeZone);
+        if (event.queryStringParameters?.includeCapabilities === "true") {
+            result.capabilities = { recurringEndDates: true };
+        }
+        return response(200, result);
     } catch (error) {
         return handleApiError(error, "Get tasks failed");
     }

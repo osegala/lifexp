@@ -4,6 +4,7 @@ export const isRecurring = (task) => ["DAILY", "WEEKLY", "MONTHLY"].includes(tas
 
 export function scheduledOn(task, date, completedToday = false) {
     if (task.archived || task.active === false || (task.startDate && date < task.startDate)) return false;
+    if (isRecurring(task) && task.endDate && date > task.endDate) return false;
     switch (task.repeatType) {
         case "DAILY": return true;
         case "WEEKLY": return (task.repeatDays ?? []).includes(weekday(date));
@@ -35,6 +36,7 @@ export function nextScheduledDate(task, date, completedToday = false) {
     if (candidate === date && completedToday) candidate = addDays(candidate, 1);
     for (let offset = 0; offset <= 62; offset++) {
         const next = addDays(candidate, offset);
+        if (isRecurring(task) && task.endDate && next > task.endDate) return null;
         if (scheduledOn(task, next)) return next;
     }
     return null;
@@ -52,6 +54,7 @@ export function scheduleFromItem(item) {
         repeatType: item.repeatType?.S ?? "NONE",
         repeatDays: item.repeatDays?.L?.map(day => day.S).filter(Boolean) ?? item.repeatDays?.SS ?? [],
         startDate: item.startDate?.S ?? null,
+        endDate: item.endDate?.S ?? null,
         dueTime: item.dueTime?.S ?? null,
         active: item.active?.BOOL !== false,
         archived: item.archived?.BOOL === true,

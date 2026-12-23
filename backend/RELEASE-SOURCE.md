@@ -10,11 +10,17 @@ The public source of review-access.mjs deliberately contains a non-hex marker. N
 
 ## Lambda source
 
-The API shared layer stays at its production baseline. GetTasks and CompleteTask bundle calendar, HTTP and award helpers. CreateTask and UpdateTask bundle the same awards but retain the shared task input validator. End-date reads remain supported where deployed. End-date writes remain unavailable. GetMe and UpdateMe bundle the nullable appearance model. Keep bundled helpers synchronized with their intended consumers, without propagating them to unrelated layer users.
+Build 37 used the production API shared layer. GetTasks and CompleteTask bundle calendar, HTTP and award helpers. CreateTask and UpdateTask bundle the same awards but retain the shared task input validator. Build 37 supports end-date reads only. GetMe and UpdateMe bundle the nullable appearance model. Keep bundled helpers synchronized with their intended consumers, without propagating them to unrelated layer users.
 
 UpdateMe retains the existing upstream regional timezone normalization and its regression tests. The deployed function instead validates and stores the supplied timezone. The recovered display-name and appearance changes match the deployed behavior. Resolve the timezone policy separately before deploying this function.
 
 The SAM source defines the production parameter names. It is not the expanded CloudFormation template or a snapshot of live values. Preserve all existing parameter values, secret references and switches during any separately reviewed deployment. Do not use historical activation previews.
+
+## Recurring task end dates after Build 37
+
+An optional inclusive YYYY-MM-DD endDate limits a recurring series in the profile timezone. Omission preserves the current bound on edit. Explicit null removes it. One-off tasks cannot carry a bound. No backfill is required.
+
+For a separately reviewed rollout, verify the shared scheduler in the notification worker and reminder handlers first, then the shared validator and both task writers. Publish GetTasks support last. Clients request GET /tasks?includeCapabilities=true and require capabilities.recurringEndDates=true. Independent v2 schedule fields remain disabled. Current release profiles still block these writes. Review their native and IPA guards before any future public release. Never deploy the shared layer broadly without checking each consumer.
 
 ## Local checks
 

@@ -293,3 +293,17 @@ test("actual GET reminders returns saved TASK_DUE and legacy TASK records for ed
   assert.equal(result.reminders[0].offsetMinutes, 0);
   assert.equal(result.reminders[0].effectiveNotificationsEnabled, true);
 });
+
+test("reminders include the final occurrence but never cross its local end date, even with prior-day offsets", () => {
+  const last = { ...task, endDate: S("2026-10-05") };
+  const result = plan({ task: last });
+  assert.deepEqual(result.events.map(event => event.occurrence), ["2026-10-05"]);
+  assert.equal(result.schedule, null);
+  const expired = plan({ task: { ...last, endDate: S("2026-10-04") } });
+  assert.deepEqual(expired.events, []);
+  assert.equal(expired.schedule, null);
+  const midnight = { ...last, dueTime: S("00:15") };
+  const values = { enabled: true, offsetMinutes: 60 };
+  assert.deepEqual(planning.taskOccurrences(values, midnight, "America/New_York", new Date("2026-10-05T03:00Z")),
+    [{ date: "2026-10-05", occurrence: "2026-10-05", at: "2026-10-05T03:15:00.000Z" }]);
+});
