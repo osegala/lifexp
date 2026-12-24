@@ -1,7 +1,7 @@
 import { ApiError } from "./http.mjs";
 import { isTaskSize } from "./task-rewards.mjs";
 
-const EDITABLE_FIELDS = new Set(["title", "description", "repeatType", "repeatDays", "active", "taskSize", "startDate", "dueTime"]);
+const EDITABLE_FIELDS = new Set(["title", "description", "repeatType", "repeatDays", "active", "taskSize", "startDate", "endDate", "dueTime"]);
 export const PROTECTED_TASK_FIELDS = new Set([
     "completed", "completedAt", "currentStreak", "bestStreak", "lastCompletedDate",
     "lastCompletedAt", "xpReward", "coinReward", "timeZone", "archived", "archivedAt"
@@ -85,13 +85,13 @@ function normalizeTaskSize(value) {
     return taskSize;
 }
 
-function dateValue(value) {
+function dateValue(value, field = "startDate") {
     if (value == null) return null;
     if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)
         || value < "1900-01-01" || value > "9998-12-31"
         || !Number.isFinite(Date.parse(`${value}T00:00:00Z`))
         || new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) !== value) {
-        invalid("INVALID_START_DATE", "Use a valid calendar date in YYYY-MM-DD format.", "startDate");
+        invalid(field === "endDate" ? "INVALID_END_DATE" : "INVALID_START_DATE", "Use a valid calendar date in YYYY-MM-DD format.", field);
     }
     return value;
 }
@@ -104,9 +104,13 @@ function timeValue(value) {
     return value;
 }
 
-function validateSchedule(repeatType, repeatDays, startDate) {
+function validateSchedule(repeatType, repeatDays, startDate, endDate, defaultStart) {
     if (repeatType === "MONTHLY" && !startDate) {
         invalid("INVALID_START_DATE", "Monthly tasks need a start date.", "startDate", "REQUIRED");
+    }
+    const first = startDate ?? defaultStart;
+    if (endDate && (repeatType === "NONE" || !first || endDate < first)) {
+        invalid("INVALID_END_DATE", "Only repeating tasks can end, on or after their start date.", "endDate");
     }
     if (repeatType === "WEEKLY" && repeatDays.length === 0) {
         invalid("INVALID_REPEAT_DAYS", "repeatDays is required for WEEKLY tasks.", "repeatDays", "REQUIRED");
@@ -116,7 +120,7 @@ function validateSchedule(repeatType, repeatDays, startDate) {
     }
 }
 
-export function validateTaskCreate(body) {
+export function validateTaskCreate(body, { today } = {}) {
     validateObject(body, true);
     if (body.clientRequestId !== undefined && (typeof body.clientRequestId !== "string"
         || !/^[a-zA-Z0-9_-]{16,80}$/.test(body.clientRequestId))) {
@@ -125,8 +129,9 @@ export function validateTaskCreate(body) {
     const repeatType = normalizeRepeatType(body.repeatType ?? "NONE");
     const repeatDays = normalizeRepeatDays(body.repeatDays ?? []);
     const startDate = dateValue(body.startDate);
+    const endDate = dateValue(body.endDate, "endDate");
     const dueTime = timeValue(body.dueTime);
-    validateSchedule(repeatType, repeatDays, startDate);
+    validateSchedule(repeatType, repeatDays, startDate, endDate, today);
     if (body.active !== undefined && typeof body.active !== "boolean") {
         invalid("VALIDATION_ERROR", "active must be a boolean.", "active");
     }
@@ -138,6 +143,7 @@ export function validateTaskCreate(body) {
         repeatType,
         repeatDays,
         ...(body.startDate === undefined ? {} : { startDate }),
+        ...(body.endDate === undefined ? {} : { endDate }),
         ...(body.dueTime === undefined ? {} : { dueTime }),
         active: body.active ?? true
     };
@@ -158,6 +164,7 @@ export function validateTaskPatch(body, existing) {
     if (Object.hasOwn(body, "repeatType")) patch.repeatType = normalizeRepeatType(body.repeatType);
     if (Object.hasOwn(body, "repeatDays")) patch.repeatDays = normalizeRepeatDays(body.repeatDays);
     if (Object.hasOwn(body, "startDate")) patch.startDate = dateValue(body.startDate);
+    if (Object.hasOwn(body, "endDate")) patch.endDate = dateValue(body.endDate, "endDate");
     if (Object.hasOwn(body, "dueTime")) patch.dueTime = timeValue(body.dueTime);
 
     const repeatType = patch.repeatType ?? existing.repeatType ?? "NONE";
@@ -166,7 +173,11 @@ export function validateTaskPatch(body, existing) {
         : Object.hasOwn(patch, "repeatType") && repeatType !== "WEEKLY"
             ? []
             : existing.repeatDays ?? [];
-    validateSchedule(repeatType, repeatDays, Object.hasOwn(patch, "startDate") ? patch.startDate : existing.startDate);
+    // An older client switching to a one-off cannot leave a hidden recurrence bound.
+    if (patch.repeatType === "NONE" && existing.endDate && !Object.hasOwn(patch, "endDate")) patch.endDate = null;
+    const start = Object.hasOwn(patch, "startDate") ? patch.startDate : existing.startDate;
+    const end = Object.hasOwn(patch, "endDate") ? patch.endDate : existing.endDate;
+    validateSchedule(repeatType, repeatDays, start, end, existing.defaultStartDate);
     if (Object.hasOwn(patch, "repeatType") && repeatType !== "WEEKLY") patch.repeatDays = [];
     return patch;
 }

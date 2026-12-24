@@ -34,6 +34,8 @@ test("calendar reads separate daily, weekly, monthly and one-off identities from
     assert.equal(page.occurrences.find(row => row.taskId === "once").occurrenceId, "once#ONCE");
     assert.equal(new Set(page.occurrences.map(row => row.occurrenceId)).size, page.occurrences.length);
     assert.equal(page.capabilities.newScheduleWrites, false);
+    assert.equal(page.capabilities.recurringEndDates, true);
+    assert.deepEqual((await f.read({ includeCapabilities: "true" })).capabilities, { recurringEndDates: true });
 });
 
 test("confirmed historical markers survive newer completions and schedule edits; absent legacy history stays unknown", async () => {
@@ -248,6 +250,7 @@ test("failed transactions cannot persist a marker or partial credit; a transient
 
 test("same-millisecond schedule edit and timezone races invalidate the read snapshot without awards", async () => {
     for (const change of [f => { f.get("TASK#read").startDate = { S: "2026-12-04" }; },
+        f => { f.get("TASK#read").endDate = { S: "2026-12-02" }; },
         f => { f.get("PROFILE").timeZone.S = "Asia/Tokyo"; }]) {
         const f = taskFixture(); f.task(); const row = await occurrence(f); let changed = false;
         f.controls.beforeTransaction = () => { if (!changed) { changed = true; change(f); } };
@@ -293,4 +296,28 @@ test("legacy no-query response keys, empty completion requests, missing fields a
     }
     const worker = readFileSync(new URL("../functions/notification-worker/index.mjs", import.meta.url), "utf8");
     assert.doesNotMatch(worker, /task-occurrences/);
+});
+
+test("changing a bound invalidates stale completion requests and reopening cannot replay a credit", async () => {
+    const f = taskFixture(); f.task();
+    const original = await occurrence(f);
+    const task = f.get("TASK#read");
+    task.endDate = { S: "2026-12-03" };
+    assert.equal((await f.complete("read", input(original))).error.code, "TASK_SCHEDULE_CHANGED");
+    assert.equal(transactions(f).length, 0);
+    const finalDay = await occurrence(f);
+    const done = await f.complete("read", input(finalDay));
+    assert.equal(done.status, 200);
+    assert.equal(done.rewards.coins, 5);
+    assert.equal(done.rewards.xp, 35);
+    const balance = structuredClone(f.get("PROFILE"));
+    f.get("TASK#read").endDate = { S: "2026-12-02" };
+    const history = await occurrence(f);
+    assert.equal(history.scheduled, false);
+    assert.equal(history.completionSource, "LEDGER");
+    assert.equal(history.canComplete, false);
+    delete f.get("TASK#read").endDate;
+    assert.equal((await f.complete("read", {})).error.code, "TASK_ALREADY_COMPLETED");
+    assert.deepEqual(f.get("PROFILE"), balance);
+    assert.equal(transactions(f).length, 1);
 });

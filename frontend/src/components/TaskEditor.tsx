@@ -21,10 +21,11 @@ const REPEAT_OPTIONS: { value: RepeatChoice; label: string }[] = [
   { value: "CUSTOM", label: "Custom weekdays" },
 ];
 
-export default function TaskEditor({ task, time, disabled, onSave, onCancel, onReminderNotice, suggestions, onBusyChange, creationModal, tone = "legacy" }: {
+export default function TaskEditor({ task, time, capabilities, disabled, onSave, onCancel, onReminderNotice, suggestions, onBusyChange, creationModal, tone = "legacy" }: {
   tone?: "legacy" | "parchment";
   task?: Task;
   time?: TasksResponse["time"];
+  capabilities?: TasksResponse["capabilities"];
   disabled: boolean;
   onSave: (input: TaskInput, savedTaskId?: string) => Promise<string | void>;
   onCancel?: () => void;
@@ -51,8 +52,10 @@ export default function TaskEditor({ task, time, disabled, onSave, onCancel, onR
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const savedTaskId = useRef<string | undefined>(task?.taskId);
+  const savedEndDate = useRef(task?.endDate);
   const reminder = useTaskReminder(task?.taskId);
-  const readOnlySchedule = !recurringEndDatesEnabled && !!task?.endDate;
+  const canSetEnd = recurringEndDatesEnabled(capabilities);
+  const readOnlySchedule = !canSetEnd && !!(savedEndDate.current || endDate);
   const locked = disabled || saving || readOnlySchedule;
 
   function selectRepeat(value: RepeatChoice) {
@@ -68,7 +71,7 @@ export default function TaskEditor({ task, time, disabled, onSave, onCancel, onR
     Keyboard.dismiss();
     const date = startDate.trim();
     const clock = dueTime.trim();
-    const end = !recurringEndDatesEnabled || repeat === "NONE" ? "" : endDate.trim();
+    const end = !canSetEnd || repeat === "NONE" ? "" : endDate.trim();
     if (!title.trim()) return setError("Enter a task title.");
     if ((repeat === "WEEKLY" || repeat === "CUSTOM") && !days.length) return setError("Choose at least one weekday.");
     if (repeat === "MONTHLY" && !date) return setError("Choose a start date for the monthly task.");
@@ -98,9 +101,14 @@ export default function TaskEditor({ task, time, disabled, onSave, onCancel, onR
       const id = await onSave({ title: title.trim(), description: description.trim() || null, taskSize,
         repeatType: repeat === "CUSTOM" ? "WEEKLY" : repeat,
         repeatDays: repeat === "WEEKLY" || repeat === "CUSTOM" ? WEEKDAYS.filter(day => days.includes(day)) : [],
-        startDate: date || null, ...(recurringEndDatesEnabled && (end || task?.endDate) ? { endDate: end || null } : {}), dueTime: clock || null }, savedTaskId.current);
+        // Pin the default for a bounded create so a lost-response retry across midnight is identical.
+        startDate: date || (!task && end ? time?.date : null),
+        ...(canSetEnd && (end || savedEndDate.current) ? { endDate: end || null } : {}),
+        dueTime: clock || null }, savedTaskId.current);
       if (creationModal && !id) throw new Error("Could not confirm the saved quest. Your draft is still here.");
       savedTaskId.current = id || savedTaskId.current;
+      if (!task && end && !date) setStartDate(time?.date ?? "");
+      savedEndDate.current = end || null;
       taskSaved = true;
       if (savedTaskId.current) {
         const message = await reminder.save(savedTaskId.current, clock);
@@ -175,17 +183,17 @@ export default function TaskEditor({ task, time, disabled, onSave, onCancel, onR
       <Text style={styles.label}>Due date (separate field unavailable)</Text>
       <ScheduleInput kind="date" {...inputAppearance} accessibilityLabel="Separate due date, unavailable until scheduling update" value="" onChangeText={() => {}} placeholder="Not available yet" editable={false} />
     </>}
-    {recurringEndDatesEnabled && repeat !== "NONE" && <>
+    {canSetEnd && repeat !== "NONE" && <>
       <Text style={styles.label}>Repeat until (optional)</Text>
       <ScheduleInput kind="date" {...inputAppearance} accessibilityLabel="Repeat end date, optional" placeholder="Never ends"
         value={endDate} onChangeText={setEndDate} autoCapitalize="none" autoCorrect={false} editable={!locked} />
       <Text style={styles.hint}>Leave blank to keep repeating. The selected day is included; past completions stay saved.</Text>
     </>}
-    {!recurringEndDatesEnabled && repeat !== "NONE" && <>
+    {!canSetEnd && repeat !== "NONE" && <>
       <Text style={styles.label}>Recurrence end date (unavailable)</Text>
       <ScheduleInput kind="date" {...inputAppearance} accessibilityLabel="Recurrence end date, unavailable until notification scheduling update"
         value={endDate} onChangeText={() => {}} placeholder="Not available yet" editable={false} />
-      <Text style={styles.hint}>Separate dates and recurrence bounds need compatible server writers and reminders. These fields cannot be saved yet.</Text>
+      <Text style={styles.hint}>This app and server must both support repeat end dates before you can save them.</Text>
     </>}
     <Text style={styles.label}>Due time (optional)</Text>
     <ScheduleInput kind="time" {...inputAppearance} accessibilityLabel="Due time, optional" placeholder="9:00 AM" value={dueTime} onChangeText={setDueTime}

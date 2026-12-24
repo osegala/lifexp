@@ -20,6 +20,7 @@ import {
 } from "/opt/nodejs/http.mjs";
 import { validateTaskPatch } from "/opt/nodejs/task-input.mjs";
 import { resolveTaskReward, rewardForTaskSize } from "./task-rewards.mjs";
+import { localDate } from "/opt/nodejs/dates.mjs";
 import { notificationWakeups } from "/opt/nodejs/notification-wakeup.mjs";
 
 const client = new DynamoDBClient({});
@@ -46,6 +47,7 @@ function taskResponse(item) {
         repeatType: item.repeatType?.S ?? "NONE",
         repeatDays,
         startDate: item.startDate?.S ?? null,
+        endDate: item.endDate?.S ?? null,
         dueTime: item.dueTime?.S ?? null,
         active: item.active?.BOOL !== false,
         completed: item.completed?.BOOL === true,
@@ -68,8 +70,9 @@ export const handler = async (event) => {
     if (!userId) {
         return unauthorized();
     }
+    let profile;
     try {
-        await requireActivePlayer(event, client, TABLE_NAME, GetItemCommand);
+        ({ profile } = await requireActivePlayer(event, client, TABLE_NAME, GetItemCommand));
     } catch (error) {
         return handleApiError(error, "Update task active player check failed");
     }
@@ -108,10 +111,15 @@ export const handler = async (event) => {
 
         let patch;
         try {
+            const created = Date.parse(existing.createdAt?.S);
             patch = validateTaskPatch(body, {
                 repeatType: existing.repeatType?.S ?? "NONE",
                 repeatDays: storedRepeatDays(existing),
-                startDate: existing.startDate?.S ?? null
+                startDate: existing.startDate?.S ?? null,
+                endDate: existing.endDate?.S ?? null,
+                defaultStartDate: body?.endDate || existing.endDate?.S
+                    ? localDate(Number.isFinite(created) ? new Date(created) : new Date(), profile.timeZone?.S ?? "UTC")
+                    : null
             });
         } catch (error) {
             return handleApiError(error, "Update task validation failed");
@@ -125,7 +133,7 @@ export const handler = async (event) => {
             ? "#updatedAt = :expectedUpdatedAt" : "attribute_not_exists(#updatedAt)";
         if (existing.updatedAt?.S) values[":expectedUpdatedAt"] = existing.updatedAt;
 
-        for (const field of ["startDate", "dueTime"]) {
+        for (const field of ["startDate", "endDate", "dueTime"]) {
             if (!(field in patch)) continue;
             names[`#${field}`] = field;
             if (patch[field] == null) removeExpressions.push(`#${field}`);
@@ -211,7 +219,7 @@ export const handler = async (event) => {
             ConditionExpression: `attribute_exists(PK) AND attribute_exists(SK) AND (attribute_not_exists(#archived) OR #archived = :false) AND ${versionCondition}`,
             ReturnValues: "ALL_NEW"
         };
-        const affectsReminders = ["repeatType", "repeatDays", "startDate", "dueTime", "active"].some(field => field in patch);
+        const affectsReminders = ["repeatType", "repeatDays", "startDate", "endDate", "dueTime", "active"].some(field => field in patch);
         const wakeups = affectsReminders ? await notificationWakeups(client, QueryCommand, TABLE_NAME, key.PK.S, values[":updatedAt"].S, taskId) : [];
         let result;
         if (wakeups.length) {

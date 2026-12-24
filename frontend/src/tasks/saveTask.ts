@@ -1,12 +1,13 @@
+import type { TasksResponse } from "../types";
 import { api } from "../api/client";
 import { apiRoutes } from "../api/routes";
 import { recurringEndDatesEnabled, type TaskInput } from "./scheduling";
 
-export async function saveTask(input: TaskInput, savedTaskId?: string, clientRequestId?: string) {
+export async function saveTask(input: TaskInput, savedTaskId?: string, clientRequestId?: string, capabilities?: TasksResponse["capabilities"]) {
   if (["dueDate", "recurrenceEndDate", "scheduleTimeZone", "scheduleSchemaVersion"].some(key => Object.hasOwn(input, key))) {
     throw Object.assign(new Error("Separate task dates need a scheduling update. Your existing task has not changed."), { code: "SCHEDULE_WRITES_UNAVAILABLE" });
   }
-  if (!recurringEndDatesEnabled && Object.hasOwn(input, "endDate")) {
+  if (Object.hasOwn(input, "endDate") && !recurringEndDatesEnabled(capabilities)) {
     throw Object.assign(new Error("Repeat end dates are unavailable in this release."), { code: "RECURRING_END_DATES_UNAVAILABLE" });
   }
   const response = savedTaskId

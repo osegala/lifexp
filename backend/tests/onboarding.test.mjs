@@ -147,3 +147,16 @@ test("retry keys are user scoped, not title based; distinct confirmed tasks can 
   }
   assert.throws(() => tasks.validateTaskPatch({ clientRequestId: input.clientRequestId }, {}), { code: "VALIDATION_ERROR" });
 });
+
+test("a bounded starter task replays its original local dates and rejects a changed bound under the same key", async () => {
+  const f = fixture(); f.addUser("new");
+  const input = { title: "Read", repeatType: "DAILY", startDate: "2026-03-08", endDate: "2026-03-08",
+    clientRequestId: "setup-bounded-retry-key" };
+  const created = await f.call("create-task", input);
+  assert.equal(created.status, 201);
+  const retry = await f.call("create-task", input);
+  assert.equal(retry.status, 200);
+  assert.equal(retry.data.taskId, created.data.taskId);
+  assert.equal((await f.call("create-task", { ...input, endDate: null })).status, 409);
+  assert.equal(f.writes.length, 1);
+});

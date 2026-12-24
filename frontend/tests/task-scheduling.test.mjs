@@ -59,8 +59,8 @@ function editor({ initial, save = async () => {}, tone = "parchment", endDates =
   const presentation = { visible: true, onClose() { closes++; presentation.visible = false; } };
   const Editor = load("../src/components/TaskEditor.tsx", { react: h.react, "react-native": native, "../api/client": { apiError },
     "../notifications/model": reminders, "../notifications/useTaskReminder": { useTaskReminder: () => reminder },
-    "../theme/theme": theme, "../tasks/scheduling": { ...scheduling, recurringEndDatesEnabled: endDates }, "./LifeInput": "Input", "./ui/Primitives": { UiPressable: "Pressable" } });
-  const render = () => h.render(() => Editor({ task: initial, time, tone, disabled: false, creationModal: modal ? presentation : undefined, onSave: async (value, id) => { submissions.push(value); ids.push(id); return await save(value, id); } }));
+    "../theme/theme": theme, "../tasks/scheduling": scheduling, "./LifeInput": "Input", "./ui/Primitives": { UiPressable: "Pressable" } });
+  const render = () => h.render(() => Editor({ task: initial, time, capabilities: { recurringEndDates: endDates }, tone, disabled: false, creationModal: modal ? presentation : undefined, onSave: async (value, id) => { submissions.push(value); ids.push(id); return await save(value, id); } }));
   if (!initial) button(render(), "Schedule options").props.onPress();
   return { render, submissions, ids, presentation, closes: () => closes, press: label => button(render(), label).props.onPress(),
     input: (label, value) => field(render(), label).props.onChangeText(value) };
@@ -487,7 +487,7 @@ test("public banner editor preserves legacy recurrence/dates without exposing or
 
 test("public task-write boundary rejects every endDate value before network activity", async () => {
   const calls = [], saving = load("../src/tasks/saveTask.ts", {
-    "./scheduling": { recurringEndDatesEnabled: false },
+    "./scheduling": scheduling,
     "../api/routes": { apiRoutes: { tasks: "tasks", task: id => `tasks/${id}` } },
     "../api/client": { api: { post: async (...args) => { calls.push(args); return { data: { taskId: "new" } }; },
       patch: async (...args) => { calls.push(args); return { data: { taskId: "existing" } }; } } },
@@ -504,9 +504,9 @@ test("public task-write boundary rejects every endDate value before network acti
 });
 
 test("every build variant keeps undeployed end-date writes disabled", () => {
-  for (const variant of ["production", "testflight-ads"]) {
+  for (const variant of ["production", "testflight-ads", "reward-qualification"]) {
     const result = spawnSync(process.execPath, ["--input-type=module", "-e",
-      `import {recurringEndDatesEnabled} from ${JSON.stringify(new URL("../src/tasks/scheduling.ts", import.meta.url).href)}; if(recurringEndDatesEnabled !== false) process.exit(1);`],
+      `import {recurringEndDatesEnabled} from ${JSON.stringify(new URL("../src/tasks/scheduling.ts", import.meta.url).href)}; if(recurringEndDatesEnabled({ recurringEndDates: true }) !== false) process.exit(1);`],
     { env: { ...process.env, EXPO_PUBLIC_AD_BUILD_VARIANT: variant }, encoding: "utf8" });
     assert.equal(result.status, 0, result.stderr);
   }
@@ -549,4 +549,52 @@ test("Tasks uses the explicit occurrence helper for calendar rows and never fall
   assert.equal(ui.calls[0][0], "OCCURRENCE"); assert.equal(ui.calls[0][1], "test-user"); assert.deepEqual(ui.calls[0][2], occurrence);
   fail = false; press(); await tick(); assert.equal(ui.events.length, 1); assert.deepEqual(ui.events[0].rewards, { xp: 47, coins: 7 });
   press(); await tick(); assert.equal(ui.calls.length, 2, "confirmed occurrence is not submitted twice even before a delayed read catches up");
+});
+
+test("Tasks uses server end-date support for both creates and edits, never for unrelated v2 fields", async t => {
+  const row = task("Read", { repeatType: "DAILY", startDate: time.date, endDate: time.date });
+  const ui = await screen({ get: async () => ({ time, tasks: [row], capabilities: { recurringEndDates: true } }) });
+  t.after(ui.cleanup);
+  assert.equal(ui.create().capabilities.recurringEndDates, true);
+  const input = { title: "Read", repeatType: "DAILY", startDate: time.date, endDate: time.date };
+  await ui.create().onSave(input);
+  ui.press("Show details for Read"); ui.press("Edit Read");
+  assert.equal(ui.editor().capabilities.recurringEndDates, true);
+  await ui.editor().onSave({ ...input, endDate: null });
+  assert.deepEqual(ui.calls, [["POST", "tasks", { ...input, active: true }], ["PATCH", "tasks/Read", { ...input, endDate: null }]]);
+  await assert.rejects(ui.create().onSave({ ...input, dueDate: time.date }), { code: "SCHEDULE_WRITES_UNAVAILABLE" });
+  assert.equal(ui.calls.length, 2);
+  for (const value of [undefined, false, "true", 1]) {
+    assert.equal(scheduling.recurringEndDatesEnabled({ recurringEndDates: value }), false);
+  }
+});
+
+test("bounded creates pin the profile day, and legacy edits validate against local creation day", async () => {
+  const add = editor();
+  add.input("Task title", "Read"); add.press("Repeat: Daily");
+  add.input("Repeat end date", "2026-02-29"); add.press("Add task"); await tick();
+  assert.equal(add.submissions.length, 0);
+  add.input("Repeat end date", time.date); add.press("Add task"); await tick();
+  assert.equal(add.submissions[0].startDate, time.date);
+  const edit = editor({ initial: task("Read", { repeatType: "DAILY", createdAt: "2026-10-05T03:00:00Z" }) });
+  edit.input("Repeat end date", "2026-10-03"); edit.press("Save changes"); await tick();
+  assert.equal(edit.submissions.length, 0);
+  edit.input("Repeat end date", "2026-10-04"); edit.press("Save changes"); await tick();
+  assert.equal(edit.submissions[0].endDate, "2026-10-04");
+  const once = editor({ initial: task("Read", { repeatType: "DAILY", endDate: time.date }) });
+  once.press("Repeat: Never"); once.press("Save changes"); await tick();
+  assert.equal(once.submissions[0].endDate, null);
+});
+
+test("retry after a failed reminder clears a previously saved bound without creating another task", async () => {
+  let fail = true;
+  const ui = editor({ modal: true, save: async () => "confirmed",
+    reminder: { choice: "NONE", clock: "", reset() {}, save: async () => { if (fail) throw new Error("offline"); } } });
+  ui.input("Task title", "Read"); ui.press("Repeat: Daily");
+  ui.input("Repeat end date", time.date); ui.press("Add task"); await tick();
+  fail = false;
+  ui.input("Repeat end date", ""); ui.press("Add task"); await tick();
+  assert.deepEqual(ui.ids, [undefined, "confirmed"]);
+  assert.equal(ui.submissions[1].endDate, null);
+  assert.equal(ui.submissions[1].startDate, time.date);
 });
