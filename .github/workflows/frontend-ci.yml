@@ -1,0 +1,57 @@
+name: Frontend CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  frontend-validation:
+    name: Frontend validation
+    # The native Limited Ads privacy test uses Swift Foundation and skips outside macOS.
+    runs-on: macos-26
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      EXPO_NO_DOTENV: '1'
+      EXPO_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Run frontend tests
+        run: npm test
+
+      - name: Check TypeScript
+        run: npx --no-install tsc --noEmit
+
+      - name: Run Expo lint
+        run: npm run lint
+
+      - name: Run full ESLint
+        run: npx --no-install eslint . --no-cache
+
+      - name: Validate image assets
+        run: npm run validate:assets
+
+      - name: Validate avatar assets
+        run: npm run validate:avatar-assets
+
+      - name: Run Expo Doctor
+        run: npx --yes expo-doctor@1.21.8
