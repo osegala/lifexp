@@ -72,9 +72,9 @@ For future CI, store the email and password as protected secrets and call read-o
 
 ## Backend continuous integration
 
-`.github/workflows/backend-ci.yml` runs for backend-related pushes and pull requests, and can also be started with **Actions → Backend CI → Run workflow**. Every run checks all `.mjs` syntax, runs `node --test`, validates the SAM template with linting, and builds it on Ubuntu with Node.js 22 and the supported AWS SAM CLI installer. The backend currently has no local npm dependencies to install; add a backend lockfile and `npm ci` if that changes.
+`.github/workflows/backend-ci.yml` runs **Local backend validation** on every pull request targeting `main`, including frontend-only changes. Only pushes use path filters (`backend/**`, root `package.json`, root `package-lock.json`, and the backend workflow itself). The workflow can also be started with **Actions → Backend CI → Run workflow**. Every run checks all `.mjs` syntax, runs `node --test`, validates the SAM template with linting, and builds it on Ubuntu with Node.js 22 and the supported AWS SAM CLI installer. The backend currently has no local npm dependencies to install; add a backend lockfile and `npm ci` if that changes.
 
-The deployed DEV read-only job runs only after local validation on pushes to `main` or manual dispatch. It never runs for pull requests, uses the GitHub `dev` environment, and always invokes `node scripts/integration-test-dev.mjs --read-only`. Full integration remains manual because task completion permanently changes the dedicated test user's progression.
+The deployed DEV read-only job runs only after local validation on matching pushes to `main` or manual dispatch. It never runs for pull requests, uses the GitHub `dev` environment, and always invokes `node scripts/integration-test-dev.mjs --read-only`. Full integration remains manual because task completion permanently changes the dedicated test user's progression.
 
 Configure GitHub as follows:
 
