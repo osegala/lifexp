@@ -307,3 +307,44 @@ test("reminders include the final occurrence but never cross its local end date,
   assert.deepEqual(planning.taskOccurrences(values, midnight, "America/New_York", new Date("2026-10-05T03:00Z")),
     [{ date: "2026-10-05", occurrence: "2026-10-05", at: "2026-10-05T03:15:00.000Z" }]);
 });
+
+test("one reminder configuration advances through timed check-ins and stops at the inclusive end", () => {
+    const timed = { ...task, dailyTimes: { L: [S("09:00"), S("12:00")] }, endDate: S("2026-10-05") };
+    const values = planning.reminderValues(config);
+    const first = planning.taskOccurrences(values, timed, "UTC", new Date("2026-10-05T08:59:00Z"));
+    assert.deepEqual(first.map(row => row.occurrence), ["2026-10-05#09:00", "2026-10-05#12:00"]);
+    assert.equal(planning.taskReminderSchedule(values, timed, "UTC", "read", now).nextDueAt, "2026-10-05T12:00:00.000Z");
+    assert.equal(planning.taskReminderSchedule(values, { ...timed, archived: B(true) }, "UTC", "read", now), null);
+    assert.equal(planning.taskReminderSchedule({ ...values, enabled: false }, timed, "UTC", "read", now), null);
+});
+
+test("timed reminder planning skips the spring gap and emits one canonical fall-back instant", () => {
+    const timed = { ...task, startDate: S("2026-01-01"), dailyTimes: { L: [S("01:30"), S("02:30")] } };
+    const values = planning.reminderValues(config);
+    const spring = planning.taskOccurrences(values, timed, "America/New_York", new Date("2026-03-08T05:00:00Z"));
+    assert.deepEqual(spring.filter(row => row.date === "2026-03-08").map(row => row.at), ["2026-03-08T06:30:00.000Z"]);
+    const fall = planning.taskOccurrences(values, timed, "America/New_York", new Date("2026-11-01T04:00:00Z"));
+    assert.deepEqual(fall.filter(row => row.date === "2026-11-01").map(row => row.at), ["2026-11-01T05:30:00.000Z", "2026-11-01T07:30:00.000Z"]);
+});
+
+test("the timed worker deduplicates each slot across reminders and skips an already checked-in slot", async () => {
+  const f = fixture();
+  f.data.get(task.SK.S).dailyTimes = { L: [S("09:00"), S("12:00"), S("18:00")] };
+  const firstConfig = structuredClone(f.data.get(config.SK.S));
+  await f.run();
+  assert.equal(f.sends, 1);
+  assert.equal(f.data.get(config.SK.S).nextDueAt.S, "2026-10-05T12:00:00.000Z");
+  f.data.set("REMINDER#extra", { ...firstConfig, SK: S("REMINDER#extra"), reminderId: S("extra") });
+  await f.run();
+  assert.equal(f.sends, 1);
+  f.data.set("COMPLETION#read#2026-10-05", row("COMPLETION#read#2026-10-05", {
+    checkIns: { M: { "12:00": S("2026-10-05T11:55:00.000Z") } }
+  }));
+  f.setNow("2026-10-05T12:00:30Z");
+  await f.run();
+  assert.equal(f.sends, 1);
+  f.setNow("2026-10-05T18:00:30Z");
+  await f.run();
+  assert.equal(f.sends, 2);
+  assert.equal(f.records().length, 3);
+});

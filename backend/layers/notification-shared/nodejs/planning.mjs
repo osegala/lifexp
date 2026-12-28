@@ -31,12 +31,14 @@ export function preferenceSchedule(preferences, timeZone, identifier, now) {
 
 // The task's canonical recurrence decides dates. Only wall-time conversion and
 // reminder offsets live here; daysOfWeek on legacy reminders is not a second rule.
-export function taskOccurrences(values, taskItem, timeZone, after) {
+export function taskOccurrences(values, taskItem, timeZone, after, { first = false, through } = {}) {
     if (!taskItem || !values.enabled) return [];
     const task = scheduleFromItem(taskItem);
     if (!task.active || task.archived || (!isRecurring(task) && task.completed)) return [];
     const clock = values.offsetMinutes != null ? task.dueTime : values.localTime;
-    if (!clock) return [];
+    const timed = task.dailyTimes !== undefined;
+    const clocks = timed ? (values.offsetMinutes == null ? [] : task.dailyTimes.slice(0, 8)) : clock ? [clock] : [];
+    if (!clocks.length) return [];
     const offset = values.offsetMinutes ?? 0;
     const today = localDate(after, timeZone);
     const configuredAt = new Date(values.createdAt ?? taskItem.createdAt?.S ?? after);
@@ -47,20 +49,31 @@ export function taskOccurrences(values, taskItem, timeZone, after) {
     }
     // Include tomorrow because a 00:15 due time minus 60m falls on the prior day.
     const start = isRecurring(task) ? (task.startDate > today ? task.startDate : today) : anchor;
+    const sortedClocks = [...new Set(clocks)].sort();
+    // An offset can make tomorrow's local due time notify today.
+    const last = through && addDays(localDate(through, timeZone), offset ? 1 : 0);
     const result = [];
     for (let day = 0; day <= (isRecurring(task) ? 63 : 0); day++) {
         const date = addDays(start, day);
-        if (!scheduledOn(task, date) || completedOn(task, date, timeZone)) continue;
-        const due = localInstant(date, clock, timeZone);
-        if (!due) continue;
-        const at = new Date(due.getTime() - offset * 60_000);
-        if (at > after) result.push({ at: at.toISOString(), date, occurrence: isRecurring(task) ? date : "ONCE" });
+        if (last && date > last) break;
+        if (task.endDate && date > task.endDate) break;
+        if (!scheduledOn(task, date) || (!timed && completedOn(task, date, timeZone))) continue;
+        for (const time of sortedClocks) {
+            const due = localInstant(date, time, timeZone);
+            if (!due) continue;
+            const at = new Date(due.getTime() - offset * 60_000);
+            if (at <= after || (through && at > through)) continue;
+            result.push({ at: at.toISOString(), date,
+                occurrence: timed ? date + "#" + time : isRecurring(task) ? date : "ONCE",
+                ...(timed ? { occurrenceTime: time } : {}) });
+            if (first) return result;
+        }
     }
     return result;
 }
 
 export function taskReminderSchedule(values, task, timeZone, identifier, now) {
-    return dueSchedule(taskOccurrences(values, task, timeZone, now)[0]?.at, identifier);
+    return dueSchedule(taskOccurrences(values, task, timeZone, now, { first: true })[0]?.at, identifier);
 }
 
 export function reminderValues(item) {
@@ -86,8 +99,7 @@ export function planNotifications({ config, profile, preferences, task, tasks = 
     } else {
         const values = reminderValues(config);
         schedule = taskReminderSchedule(values, task, timeZone, identifier, now);
-        events = taskOccurrences(values, task, timeZone, earliest)
-            .filter(event => new Date(event.at) <= now).map(event => ({ ...event, type: "TASK_DUE" }));
+        events = taskOccurrences(values, task, timeZone, earliest, { through: now }).map(event => ({ ...event, type: "TASK_DUE" }));
     }
     const daily = stats.find(item => item.SK?.S === `STATS#DAY#${today}`);
     const completed = Number(daily?.tasksCompleted?.N ?? 0);

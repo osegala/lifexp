@@ -12,7 +12,7 @@ export function validateReminderTiming(values, task) {
     if (values.offsetMinutes != null) {
         if (![0, 5, 15, 30, 60].includes(values.offsetMinutes)) throw new ReminderError("INVALID_REMINDER_TIME", "Choose a supported reminder offset.");
         if (values.localTime != null) throw new ReminderError("INVALID_REMINDER_TIME", "Choose either an offset or an explicit time.");
-        if (task && !task.dueTime?.S) throw new ReminderError("INVALID_REMINDER_TIME", "Set a task due time or choose an explicit reminder time.");
+        if (task && !task.dueTime?.S && !task.dailyTimes?.L?.length) throw new ReminderError("INVALID_REMINDER_TIME", "Set a task due time or choose an explicit reminder time.");
     } else if (!LOCAL_TIME.test(values.localTime ?? "")) throw new ReminderError("INVALID_REMINDER_TIME", "localTime must be a local time in HH:MM format.");
 }
 

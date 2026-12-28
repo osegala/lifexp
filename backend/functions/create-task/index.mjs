@@ -37,6 +37,9 @@ export const handler = async (event) => {
     let input;
     try {
         const body = parseJsonBody(event);
+        if (Object.hasOwn(body ?? {}, "dailyTimes") && process.env.ENVIRONMENT_NAME !== "dev") {
+            return conflict("DAILY_TIMES_UNAVAILABLE", "Multiple daily times are unavailable on this server.");
+        }
         const today = body?.endDate != null && body.startDate == null
             ? localDate(instant, profile.timeZone?.S ?? "UTC") : undefined;
         input = validateTaskCreate(body, { today });
@@ -79,6 +82,11 @@ export const handler = async (event) => {
     if (startDate) item.startDate = { S: startDate };
     if (input.endDate) item.endDate = { S: input.endDate };
     if (input.dueTime) item.dueTime = { S: input.dueTime };
+    if (input.dailyTimes) {
+        item.dailyTimes = { L: input.dailyTimes.map(S => ({ S })) };
+        item.everHadDailyTimes = { BOOL: true };
+        item.scheduleSchemaVersion = { N: "3" };
+    }
     if (input.clientRequestId) item.createRequestHash = { S: requestHash };
 
     try {
@@ -98,6 +106,7 @@ export const handler = async (event) => {
             startDate,
             endDate: input.endDate ?? null,
             dueTime: input.dueTime ?? null,
+            ...(input.dailyTimes ? { dailyTimes: input.dailyTimes } : {}),
             active: item.active.BOOL,
             completed: false,
             currentStreak: 0,

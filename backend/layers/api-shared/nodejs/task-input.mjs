@@ -1,7 +1,7 @@
 import { ApiError } from "./http.mjs";
 import { isTaskSize } from "./task-rewards.mjs";
 
-const EDITABLE_FIELDS = new Set(["title", "description", "repeatType", "repeatDays", "active", "taskSize", "startDate", "endDate", "dueTime"]);
+const EDITABLE_FIELDS = new Set(["title", "description", "repeatType", "repeatDays", "active", "taskSize", "startDate", "endDate", "dueTime", "dailyTimes"]);
 export const PROTECTED_TASK_FIELDS = new Set([
     "completed", "completedAt", "currentStreak", "bestStreak", "lastCompletedDate",
     "lastCompletedAt", "xpReward", "coinReward", "timeZone", "archived", "archivedAt"
@@ -104,6 +104,16 @@ function timeValue(value) {
     return value;
 }
 
+function dailyTimesValue(value, repeatType) {
+    if (value === null) return null;
+    if (repeatType === "NONE" || !Array.isArray(value) || value.length < 2 || value.length > 8
+        || new Set(value).size !== value.length
+        || value.some(time => typeof time !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time))) {
+        invalid("INVALID_DAILY_TIMES", "Choose 2 to 8 distinct times for a repeating task.", "dailyTimes");
+    }
+    return [...value].sort();
+}
+
 function validateSchedule(repeatType, repeatDays, startDate, endDate, defaultStart) {
     if (repeatType === "MONTHLY" && !startDate) {
         invalid("INVALID_START_DATE", "Monthly tasks need a start date.", "startDate", "REQUIRED");
@@ -145,6 +155,7 @@ export function validateTaskCreate(body, { today } = {}) {
         ...(body.startDate === undefined ? {} : { startDate }),
         ...(body.endDate === undefined ? {} : { endDate }),
         ...(body.dueTime === undefined ? {} : { dueTime }),
+        ...(Object.hasOwn(body, "dailyTimes") ? { dailyTimes: dailyTimesValue(body.dailyTimes, repeatType) } : {}),
         active: body.active ?? true
     };
 }
@@ -168,6 +179,10 @@ export function validateTaskPatch(body, existing) {
     if (Object.hasOwn(body, "dueTime")) patch.dueTime = timeValue(body.dueTime);
 
     const repeatType = patch.repeatType ?? existing.repeatType ?? "NONE";
+    if (existing.hasDailyTimes && !Object.hasOwn(body, "dailyTimes")) {
+        invalid("DAILY_TIMES_REQUIRED", "Update the app to edit this task.", "dailyTimes");
+    }
+    if (Object.hasOwn(body, "dailyTimes")) patch.dailyTimes = dailyTimesValue(body.dailyTimes, repeatType);
     const repeatDays = Object.hasOwn(patch, "repeatDays")
         ? patch.repeatDays
         : Object.hasOwn(patch, "repeatType") && repeatType !== "WEEKLY"

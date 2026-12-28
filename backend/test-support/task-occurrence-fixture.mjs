@@ -21,7 +21,7 @@ for (const name of ["get-tasks", "complete-task"]) {
 
 // Execute production handlers and transaction expressions locally. No AWS SDK,
 // credentials, sockets or production accounts participate in this fixture.
-export function taskFixture() {
+export function taskFixture({ environment } = {}) {
     let now = "2026-12-03T17:00:00Z";
     const items = new Map(), calls = [];
     const key = item => `${item.PK.S}|${item.SK.S}`;
@@ -114,7 +114,7 @@ export function taskFixture() {
             .replace("export const handler", "const handler");
         const Clock = class extends Date { constructor(value = now) { super(value); } };
         handlers[name] = new Function("imports", "Date", "process", `${source}\nreturn handler;`)({ ...imports, ...taskModules[name],
-            "./logic.mjs": name === "get-shop" ? shop : purchase }, Clock, { env: { TABLE_NAME: "local-only" } });
+            "./logic.mjs": name === "get-shop" ? shop : purchase }, Clock, { env: { TABLE_NAME: "local-only", ENVIRONMENT_NAME: environment } });
     }
     async function call(name, { query, taskId, body, user = "owner" } = {}) {
         const result = await handlers[name]({ requestContext: { authorizer: { jwt: { claims: user ? { sub: user } : {} } } },
