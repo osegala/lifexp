@@ -10,10 +10,9 @@ permissions:
   contents: read
 
 jobs:
-  frontend-validation:
-    name: Frontend validation
-    # The native Limited Ads privacy test uses Swift Foundation and skips outside macOS.
-    runs-on: macos-26
+  portable-validation:
+    name: Frontend portable validation
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
       run:
@@ -55,3 +54,59 @@ jobs:
 
       - name: Run Expo Doctor
         run: npx --yes expo-doctor@1.21.8
+
+  swift-privacy:
+    name: Frontend Swift privacy validation
+    # Use the Intel runner pool after repeated macOS ARM64 allocation failures.
+    runs-on: macos-26-intel
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      EXPO_NO_DOTENV: '1'
+      EXPO_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Run the mandatory native Swift regression
+        shell: bash
+        run: |
+          test "$(node -p 'process.platform')" = darwin
+          swift --version
+          test_name='native LTD preference is enforced on repeat startup and restores only owned values for demo/qualification'
+          report=$(mktemp)
+          trap 'rm -f "$report"' EXIT
+          node --test --test-reporter=tap --test-name-pattern="^${test_name}$" tests/demo-ad-privacy.test.mjs | tee "$report"
+          grep -Fx "ok 1 - $test_name" "$report"
+          grep -Fx '# pass 1' "$report"
+          grep -Fx '# skipped 0' "$report"
+
+  frontend-validation:
+    name: Frontend validation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: [portable-validation, swift-privacy]
+    if: ${{ always() }}
+    permissions: {}
+    steps:
+      - name: Require both validation jobs to pass
+        env:
+          PORTABLE_RESULT: ${{ needs.portable-validation.result }}
+          SWIFT_RESULT: ${{ needs.swift-privacy.result }}
+        run: |
+          if [ "$PORTABLE_RESULT" != success ] || [ "$SWIFT_RESULT" != success ]; then
+            echo "::error::Required frontend validation did not pass (portable=${PORTABLE_RESULT:-missing}, Swift=${SWIFT_RESULT:-missing})."
+            exit 1
+          fi
