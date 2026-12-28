@@ -3,7 +3,7 @@ import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import { useState, type ReactNode } from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 import type { Task, TaskCalendarResponse, TaskOccurrence, TasksResponse } from "../types";
-import { occurrenceCompleted, recurrenceLabel, TASK_SIZE_OPTIONS, tasksForView, type TaskView } from "../tasks/scheduling";
+import { checkInProgress, multipleDailyOccurrencesEnabled, occurrenceCompleted, recurrenceLabel, TASK_SIZE_OPTIONS, tasksForView, type TaskView } from "../tasks/scheduling";
 import { formatDate, formatTime } from "../utils/dateFormat";
 import { uiTheme as ui } from "../theme/theme";
 import { BadgePill } from "./ui/Indicators";
@@ -40,25 +40,30 @@ type Props = {
 
 // Presentation only. Preserve the canonical flat ordering; tasks have no category field.
 export default function TasksContent(props: Props) {
+  const dailyCheckInsEnabled = multipleDailyOccurrencesEnabled(props.data?.capabilities);
   const [creating, setCreating] = useState(false);
   const [expandedTask, setExpandedTask] = useState<string | null>(null);
   const tasks = tasksForView(props.data?.tasks ?? [], props.view, props.data?.time.date ?? "", true);
   function renderTask(task: Task, row?: DayQuest) {
     const key = row ? `${task.taskId}:${row.date}` : task.taskId;
     const expanded = expandedTask === key;
-    const completed = row ? row.completed === true : occurrenceCompleted(task, props.view === "Upcoming" ? task.nextScheduledDate : props.data?.time.date,
+    const checkIns = row?.occurrence?.checkIns;
+    const scheduledTimes = task.dailyTimes ?? [];
+    const progress = checkIns ? checkInProgress(checkIns) : null;
+    const occurrence = row?.occurrence;
+    const completed = scheduledTimes.length ? progress?.allDone === true : row ? row.completed === true : occurrenceCompleted(task, props.view === "Upcoming" ? task.nextScheduledDate : props.data?.time.date,
       props.data?.time.date ?? "");
-    const disabled = props.busy !== null || props.loading || !!props.loadError || (row ? !row.canComplete || (!!props.calendar?.error && !props.calendar.unavailable) : props.view === "Upcoming" || !task.isDueToday || completed);
+    const disabled = scheduledTimes.length > 0 || props.busy !== null || props.loading || !!props.loadError || (row ? !row.canComplete || (!!props.calendar?.error && !props.calendar.unavailable) : props.view === "Upcoming" || !task.isDueToday || completed);
     return <View key={key} style={[styles.task, completed && styles.completed]}>
       {props.editing === task.taskId && (!row || expandedTask === key) ? props.renderEditor(task) : <>
         <View style={styles.row}>
-          <UiPressable accessibilityRole="button" accessibilityLabel={`Complete ${task.title}${row ? `, ${row.date}` : ""}`}
+          {!scheduledTimes.length && <UiPressable accessibilityRole="button" accessibilityLabel={`Complete ${task.title}${row ? `, ${row.date}` : ""}`}
             accessibilityHint={completed ? "Already completed" : row?.completed === null ? "Completion history is unknown" : (row ? row.date > (props.data?.time.date ?? "") : props.view === "Upcoming") ? "Available on its scheduled day" : disabled ? "Task is not currently available" : "Confirm task completion"}
             accessibilityState={{ disabled, checked: row?.completed === null ? "mixed" : completed, busy: props.busy === task.taskId }} disabled={disabled}
             onPress={() => props.onComplete(task, row?.occurrence)} style={styles.complete}>
             <View style={[styles.check, completed && styles.completeDone, disabled && !completed && styles.disabled]}><MaterialCommunityIcons name="check" size={20} style={{ opacity: completed ? 1 : 0 }}
               color={completed ? ui.colors.onPrimary : disabled ? ui.colors.disabledText : ui.colors.primary} accessible={false} aria-hidden /></View>
-          </UiPressable>
+          </UiPressable>}
           <UiPressable accessibilityRole="button" accessibilityLabel={`${expanded ? "Hide" : "Show"} details for ${task.title}`}
             accessibilityState={{ expanded }} onPress={() => setExpandedTask(expanded ? null : key)} style={styles.disclosure}>
           <View style={styles.copy}>
@@ -67,7 +72,7 @@ export default function TasksContent(props: Props) {
             {!!task.nextScheduledDate && <UiText variant="caption" style={styles.secondary}>Next: {formatDate(task.nextScheduledDate, { weekday: false })}</UiText>}
             <UiText variant="caption" style={styles.secondary}>
               {TASK_SIZE_OPTIONS.find(option => option.value === task.taskSize)?.label ?? "Normal"}
-              {` · +${task.xpReward} XP · +${task.coinReward} coin${task.coinReward === 1 ? "" : "s"}`}
+              {` · +${task.xpReward} XP · +${task.coinReward} coin${task.coinReward === 1 ? "" : "s"}${scheduledTimes.length ? " once per day" : ""}`}
             </UiText>
             <View style={styles.badges}>
               {completed && <BadgePill label={(row ? row.date === props.data?.time.date : task.completedToday) ? "Completed today" : "Completed"} tone="success" />}
@@ -81,6 +86,23 @@ export default function TasksContent(props: Props) {
             <MaterialCommunityIcons name={expanded ? "chevron-up" : "chevron-right"} size={ui.size.smallIcon} color={ui.colors.secondaryText} accessible={false} />
           </UiPressable>
         </View>
+        {checkIns && progress && occurrence && <>
+          <UiText variant="caption" accessibilityLiveRegion="polite">
+            {progress.total
+              ? progress.completed + "/" + progress.total + " completed"
+              : "Saved check-ins"}
+          </UiText>
+          {checkIns.map(check => {
+            const unavailable = !dailyCheckInsEnabled || !check.canComplete || props.busy !== null || props.loading || !!props.loadError || !!props.calendar?.error || !!props.calendar?.loading;
+            return <UiPressable key={check.occurrenceId} accessibilityRole="button"
+              accessibilityLabel={`${task.title}, ${formatTime(check.time)}, ${check.completedAt ? "completed" : "check in"}`}
+              accessibilityState={{ disabled: unavailable, checked: !!check.completedAt }} disabled={unavailable} style={styles.action}
+              onPress={() => props.onComplete(task, { ...occurrence, occurrenceId: check.occurrenceId, occurrenceTime: check.time,
+                completed: false, reason: null, canComplete: true })}>
+              <UiText variant="label">{formatTime(check.time)} · {check.completedAt ? "Completed" : check.canComplete && dailyCheckInsEnabled ? "Check in" : row?.date && row.date < (props.data?.time.date ?? "") ? "Check-in closed" : "Unavailable"}</UiText>
+            </UiPressable>;
+          })}
+        </>}
         {expanded && <>
           {!!task.description && <UiText variant="caption" style={styles.secondary}>{task.description}</UiText>}
           {task.repeatType === "NONE" && !!task.startDate && <UiText variant="caption" style={styles.secondary}>Due: {formatDate(task.startDate, { year: true })}</UiText>}

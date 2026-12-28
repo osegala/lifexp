@@ -22,9 +22,10 @@ export async function completeOccurrence(accountId: string, occurrence: TaskOccu
     || !/^v1:[a-f0-9]{64}$/.test(occurrence.scheduleRevision)) {
     throw Object.assign(new Error("Reload an eligible task occurrence before completing it."), { code: "OCCURRENCE_NOT_ELIGIBLE" });
   }
-  const { data } = await api.post<CompletionResponse>(apiRoutes.completeTask(occurrence.taskId), {
+  const { data } = await api.post<CompletionResponse | { checkInOnly: true; occurrence: TaskOccurrence }>(apiRoutes.completeTask(occurrence.taskId), {
     occurrenceDate: occurrence.occurrenceDate,
     scheduleRevision: occurrence.scheduleRevision,
+    ...(occurrence.occurrenceTime ? { occurrenceTime: occurrence.occurrenceTime } : {}),
   }, { expectedUserId: accountId } as AxiosRequestConfig);
   return data;
 }

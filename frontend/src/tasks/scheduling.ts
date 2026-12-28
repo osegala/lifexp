@@ -1,4 +1,4 @@
-import type { Task, TaskSize, TasksResponse } from "../types";
+import type { Task, TaskCheckIn, TaskSize, TasksResponse } from "../types";
 
 export const WEEKDAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
 export const DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -10,13 +10,18 @@ export const TASK_SIZE_OPTIONS: { value: TaskSize; label: string; xp: number }[]
   { value: "BIG", label: "Big", xp: 75 },
 ];
 export type TaskView = "Today" | "Upcoming" | "All";
-export type TaskInput = Pick<Task, "title" | "description" | "taskSize" | "repeatType" | "repeatDays" | "startDate" | "endDate" | "dueTime">;
+export type TaskInput = Pick<Task, "title" | "description" | "taskSize" | "repeatType" | "repeatDays" | "startDate" | "endDate" | "dueTime"> & { dailyTimes?: string[] | null };
 
 // Build 37 release profiles explicitly forbid writes. A development client also
 // needs an affirmative response from a backend with compatible writers and reminders.
 export function recurringEndDatesEnabled(capabilities?: TasksResponse["capabilities"]) {
   return (process.env.EXPO_PUBLIC_APP_ENV?.trim() || "dev") === "dev" && !process.env.EXPO_PUBLIC_AD_BUILD_VARIANT
     && capabilities?.recurringEndDates === true;
+}
+
+export function multipleDailyOccurrencesEnabled(capabilities?: TasksResponse["capabilities"]) {
+  return (process.env.EXPO_PUBLIC_APP_ENV?.trim() || "dev") === "dev" && !process.env.EXPO_PUBLIC_AD_BUILD_VARIANT
+    && capabilities?.multipleDailyOccurrences === true;
 }
 
 export function recurrenceLabel(task: Pick<Task, "repeatType" | "repeatDays" | "startDate" | "endDate">) {
@@ -45,4 +50,11 @@ export function occurrenceCompleted(task: Task, occurrenceDate: string | null | 
   if (task.repeatType === "NONE") return task.completed || (occurrenceDate === serverDate && task.completedToday);
   return task.lastCompletedDate ? task.lastCompletedDate === occurrenceDate
     : occurrenceDate === serverDate && task.completedToday;
+}
+
+
+export function checkInProgress(checkIns: TaskCheckIn[]) {
+  const scheduled = checkIns.filter(check => check.scheduled);
+  const completed = scheduled.filter(check => check.completedAt !== null).length;
+  return { completed, total: scheduled.length, allDone: scheduled.length > 0 && completed === scheduled.length };
 }

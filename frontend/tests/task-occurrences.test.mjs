@@ -55,3 +55,11 @@ test("network and stale-schedule errors propagate without a fallback, reward mut
   await assert.rejects(f.completeOccurrence("owner", row), e => e === error);
   assert.equal(f.calls.length, 1); assert.equal(f.calls[0][2].scheduleRevision, row.scheduleRevision);
 });
+
+test("timed check-in sends exactly the occurrence identity and uses the non-reward acknowledgement", async () => {
+  const f = fixture();
+  f.setData({ checkInOnly: true, occurrence: { occurrenceId: "daily#2026-12-03#12:00" } });
+  assert.equal((await f.completeOccurrence("owner", { ...row, occurrenceTime: "12:00" })).checkInOnly, true);
+  assert.deepEqual(f.calls[0], ["post", "/tasks/daily/complete", { occurrenceDate: row.occurrenceDate,
+    scheduleRevision: row.scheduleRevision, occurrenceTime: "12:00" }, { expectedUserId: "owner" }]);
+});

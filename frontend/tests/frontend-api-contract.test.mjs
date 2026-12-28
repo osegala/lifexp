@@ -65,7 +65,7 @@ test("task screen uses the SAM task methods and server-owned completion contract
   const tasks = read("app/(tabs)/tasks.tsx");
   assert.match(tasks, /api\.get<TasksResponse>\(apiRoutes\.tasks[,)]/);
   assert.match(tasks, /params: \{ includeCapabilities: true \}/);
-  assert.match(tasks, /await saveTask\(input, savedTaskId, undefined, capabilities\)/);
+  assert.match(tasks, /await saveTask\(input, savedTaskId, clientRequestId, capabilities\)/);
   assert.match(tasks, /await saveTask\(input, task\.taskId, undefined, capabilities\)/);
   assert.match(read("src/tasks/saveTask.ts"), /api\.post<\{ taskId: string \}>\(apiRoutes\.tasks,/);
   assert.match(tasks, /api\.post<CompletionResponse>\(apiRoutes\.completeTask\(task\.taskId\), \{\}, \{ expectedUserId: String\(userId\)/);
