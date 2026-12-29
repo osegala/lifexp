@@ -14,7 +14,7 @@ import {
     weekday,
     weekBounds
 } from "./task-completion.mjs";
-import { isRecurring, nextScheduledDate } from "./task-schedule.mjs";
+import { completedOn, isRecurring, nextScheduledDate, scheduleFromItem, scheduledOn } from "./task-schedule.mjs";
 import { completionPrecondition, occurrenceId, requireOccurrence, scheduleRevision } from "./task-occurrences.mjs";
 import {
     achievementCatalogFromItem,
@@ -31,6 +31,7 @@ import {
     resolveBuildingEffects
 } from "./building-effects.mjs";
 import {
+    ApiError,
     authSubject,
     errorResponse,
     handleApiError,
@@ -81,6 +82,7 @@ function taskFrom(item, taskId) {
         startDate: item.startDate?.S ?? null,
         endDate: item.endDate?.S ?? null,
         dueTime: item.dueTime?.S ?? null,
+        ...(Object.hasOwn(item, "dailyTimes") ? { dailyTimes: scheduleFromItem(item).dailyTimes } : {}),
         active: item.active?.BOOL !== false,
         archived: item.archived?.BOOL === true,
         completed: item.completed?.BOOL === true,
@@ -93,6 +95,7 @@ function taskFrom(item, taskId) {
         coinReward: reward.coins,
         createdAt: item.createdAt?.S ?? null,
         updatedAt: item.updatedAt?.S ?? null,
+        everHadDailyTimes: item.everHadDailyTimes?.BOOL === true,
         scheduleSchemaVersion: item.scheduleSchemaVersion ? Number(item.scheduleSchemaVersion.N) : 1
     };
 }
@@ -411,6 +414,23 @@ function completionResponse(task, profile, plan, timeZone, today, now, weekStart
     };
 }
 
+const scheduleGuardFields = ["updatedAt", "archived", "active", "lastCompletedDate", "completedAt", "repeatType",
+    "repeatDays", "completed", "startDate", "endDate", "dueTime", "dailyTimes", "everHadDailyTimes", "taskSize", "xpReward", "coinReward", "createdAt", "scheduleSchemaVersion"];
+
+function unchangedFields(key, item, fields) {
+    const names = {}, values = {}, conditions = ["attribute_exists(PK)"];
+    for (const field of fields) {
+        const name = "#guard_" + field, value = ":guard_" + field;
+        names[name] = field;
+        if (item[field]) {
+            values[value] = item[field];
+            conditions.push(name + " = " + value);
+        } else conditions.push("attribute_not_exists(" + name + ")");
+    }
+    return { ConditionCheck: { TableName: TABLE_NAME, Key: key, ConditionExpression: conditions.join(" AND "),
+        ExpressionAttributeNames: names, ...(Object.keys(values).length ? { ExpressionAttributeValues: values } : {}) } };
+}
+
 async function complete(userPk, taskId, expected) {
     const taskKey = { PK: { S: userPk }, SK: { S: `TASK#${taskId}` } };
     const profileKey = { PK: { S: userPk }, SK: { S: "PROFILE" } };
@@ -445,6 +465,10 @@ async function complete(userPk, taskId, expected) {
 
         const now = clock.toISOString();
         requireOccurrence(task, today, timeZone, expected);
+        const time = expected?.occurrenceTime;
+        if (time && (process.env.ENVIRONMENT_NAME !== "dev" || !scheduledOn(task, today))) {
+            throw new ApiError(409, "TASK_NOT_DUE", "This check-in is unavailable.");
+        }
         const { start: weekStart, end: weekEnd } = weekBounds(today);
         const weekId = isoWeekId(today);
         const recurring = isRecurring(task);
@@ -459,6 +483,47 @@ async function complete(userPk, taskId, expected) {
             PK: { S: userPk },
             SK: { S: `STATS#WEEK#${weekId}` }
         };
+        const occurrence = expected && {
+            occurrenceId: occurrenceId(task, expected.occurrenceDate) + (time ? "#" + time : ""), taskId,
+            occurrenceDate: expected.occurrenceDate, timeZone, completedLocalDate: today,
+            scheduleRevision: scheduleRevision(task, timeZone), ...(time ? { occurrenceTime: time } : {})
+        };
+        const existingMarker = time ? await getItem(completionKey) : null;
+        const checks = existingMarker?.checkIns?.M ?? {};
+        if (time && Object.hasOwn(checks, time)) {
+            return { statusCode: 409, code: "TASK_ALREADY_COMPLETED", message: "This check-in is already completed." };
+        }
+        if (time && Object.keys(checks).length >= 8) {
+            return { statusCode: 409, code: "DAILY_CHECK_IN_LIMIT", message: "This task has reached eight check-ins today." };
+        }
+        if (time && (existingMarker || completedOn(task, today, timeZone))) {
+            const writes = [
+                unchangedFields(profileKey, profileItem, ["timeZone", "onboardingCompleted", "deletedAt", "accountStatus"]),
+                unchangedFields(taskKey, taskItem, scheduleGuardFields),
+                existingMarker ? { Update: {
+                    TableName: TABLE_NAME, Key: completionKey,
+                    UpdateExpression: "SET #checkIns = :next",
+                    ConditionExpression: "attribute_exists(PK) AND " + (existingMarker.checkIns ? "#checkIns = :old" : "attribute_not_exists(#checkIns)"),
+                    ExpressionAttributeNames: { "#checkIns": "checkIns" },
+                    ExpressionAttributeValues: { ":next": { M: { ...checks, [time]: { S: now } } },
+                        ...(existingMarker.checkIns ? { ":old": existingMarker.checkIns } : {}) }
+                } } : { Put: {
+                    TableName: TABLE_NAME,
+                    Item: { ...completionKey, taskId: { S: taskId }, completionDate: { S: today },
+                        completedAt: { S: task.lastCompletedAt ?? task.completedAt ?? now }, timeZone: { S: timeZone },
+                        checkIns: { M: { [time]: { S: now } } } },
+                    ConditionExpression: "attribute_not_exists(PK) AND attribute_not_exists(SK)"
+                } }
+            ];
+            try {
+                if (localDate(new Date(), timeZone) !== today) continue;
+                await client.send(new TransactWriteItemsCommand({ TransactItems: writes }));
+                return { statusCode: 200, body: { checkInOnly: true, occurrence } };
+            } catch (error) {
+                if (["TransactionCanceledException", "TransactionConflictException"].includes(error.name)) continue;
+                throw error;
+            }
+        }
         const [
             dailyStatsItems,
             weeklyStatsItem,
@@ -476,6 +541,7 @@ async function complete(userPk, taskId, expected) {
             queryPrefix("CATALOG#BUILDINGS", "BUILDING#"),
             queryPrefix(userPk, "BUILDING#")
         ]);
+        if (time && completionItem) continue;
         const dailyStatsItem = dailyStatsItems.find((item) => item.SK?.S === dailyStatsKey.SK.S);
         const dailyStats = statsFrom(dailyStatsItem);
         const weeklyStats = statsFrom(weeklyStatsItem);
@@ -557,7 +623,8 @@ async function complete(userPk, taskId, expected) {
                         completedAt: { S: now },
                         repeatType: { S: task.repeatType },
                         xpAwarded: { N: String(plan.xp) },
-                        coinsAwarded: { N: String(plan.coins) }
+                        coinsAwarded: { N: String(plan.coins) },
+                        ...(time ? { checkIns: { M: { [time]: { S: now } } } } : {})
                     },
                     ConditionExpression: "attribute_not_exists(PK) AND attribute_not_exists(SK)"
                 }
@@ -575,17 +642,14 @@ async function complete(userPk, taskId, expected) {
         transaction.push(completionHistoryPut(userPk, history));
 
         const taskWrite = taskUpdate(taskKey, plan, today, now, timeZone);
-        // Retry against fresh schedule/rewards if an edit races with completion.
         taskWrite.Update.ConditionExpression += taskItem.updatedAt?.S
             ? " AND #updatedAt = :expectedUpdatedAt" : " AND attribute_not_exists(#updatedAt)";
         if (taskItem.updatedAt?.S) taskWrite.Update.ExpressionAttributeValues[":expectedUpdatedAt"] = taskItem.updatedAt;
         // Timestamp equality alone cannot detect an edit within the same millisecond.
-        for (const field of ["repeatType", "repeatDays", "startDate", "endDate", "dueTime", "taskSize", "xpReward", "coinReward", "createdAt", "scheduleSchemaVersion"]) {
-            const name = `#guard_${field}`, value = `:guard_${field}`;
-            taskWrite.Update.ExpressionAttributeNames[name] = field;
-            taskWrite.Update.ConditionExpression += taskItem[field] ? ` AND ${name} = ${value}` : ` AND attribute_not_exists(${name})`;
-            if (taskItem[field]) taskWrite.Update.ExpressionAttributeValues[value] = taskItem[field];
-        }
+        const guard = unchangedFields(taskKey, taskItem, scheduleGuardFields.filter(field => field !== "updatedAt")).ConditionCheck;
+        taskWrite.Update.ConditionExpression += " AND " + guard.ConditionExpression;
+        Object.assign(taskWrite.Update.ExpressionAttributeNames, guard.ExpressionAttributeNames);
+        Object.assign(taskWrite.Update.ExpressionAttributeValues, guard.ExpressionAttributeValues);
         transaction.push(
             taskWrite,
             profileUpdate(profileKey, profileItem, plan, now),
@@ -606,11 +670,7 @@ async function complete(userPk, taskId, expected) {
                 statusCode: 200,
                 body: {
                     ...completionResponse(task, profile, plan, timeZone, today, now, weekStart, weekEnd),
-                    ...(expected ? { occurrence: {
-                        occurrenceId: occurrenceId(task, expected.occurrenceDate), taskId,
-                        occurrenceDate: expected.occurrenceDate, timeZone, completedLocalDate: today,
-                        scheduleRevision: scheduleRevision(task, timeZone)
-                    } } : {})
+                    ...(occurrence ? { occurrence } : {})
                 }
             };
         } catch (error) {
@@ -618,7 +678,7 @@ async function complete(userPk, taskId, expected) {
                 throw error;
             }
 
-            if (completionKey && await getItem(completionKey)) {
+            if (!time && completionKey && await getItem(completionKey)) {
                 return { statusCode: 409, code: "TASK_ALREADY_COMPLETED", message: "Task has already been completed today." };
             }
 

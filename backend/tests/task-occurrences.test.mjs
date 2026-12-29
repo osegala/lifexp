@@ -321,3 +321,95 @@ test("changing a bound invalidates stale completion requests and reopening canno
     assert.deepEqual(f.get("PROFILE"), balance);
     assert.equal(transactions(f).length, 1);
 });
+
+const times = (...values) => ({ L: values.map(S => ({ S })) });
+const timedInput = (row, occurrenceTime) => ({ ...input(row), occurrenceTime });
+
+test("independent check-ins share exactly one daily reward even under concurrent requests", async () => {
+    const f = taskFixture({ environment: "dev" });
+    f.task("read", { dailyTimes: times("09:00", "12:00", "18:00") });
+    const row = await occurrence(f);
+    assert.deepEqual(row.checkIns.map(x => [x.time, x.canComplete]), [["09:00", true], ["12:00", true], ["18:00", true]]);
+    assert.equal(row.canComplete, false);
+    assert.equal((await f.complete("read", {})).status, 409);
+    const results = await Promise.all(["09:00", "12:00", "09:00"].map(time => f.complete("read", timedInput(row, time))));
+    assert.deepEqual(results.map(r => r.status).sort(), [200, 200, 409]);
+    assert.equal(results.filter(r => r.rewards).length, 1);
+    assert.equal(results.filter(r => r.checkInOnly).length, 1);
+    assert.equal(f.get("PROFILE").tasksCompleted.N, "1");
+    assert.equal(f.get("STATS#DAY#2026-12-03").tasksCompleted.N, "1");
+    assert.equal((await occurrence(f)).checkIns.filter(x => x.completedAt).length, 2);
+});
+
+test("edits preserve checked times, reject stale completion requests and cannot rearm the daily budget", async () => {
+    const f = taskFixture({ environment: "dev" });
+    f.task("read", { dailyTimes: times("09:00", "12:00") });
+    const row = await occurrence(f);
+    await f.complete("read", timedInput(row, "09:00"));
+    f.get("TASK#read").dailyTimes = times("10:00", "12:00");
+    assert.equal((await f.complete("read", timedInput(row, "12:00"))).error.code, "TASK_SCHEDULE_CHANGED");
+    const edited = await occurrence(f);
+    assert.equal(edited.checkIns[0].time, "09:00");
+    assert.ok(edited.checkIns[0].completedAt);
+    assert.equal((await f.complete("read", timedInput(edited, "10:00"))).checkInOnly, true);
+    f.get("TASK#read").dailyTimes = times("09:00", "12:00");
+    assert.equal((await f.complete("read", timedInput(await occurrence(f), "09:00"))).error.code, "TASK_ALREADY_COMPLETED");
+    assert.equal(f.get("PROFILE").tasksCompleted.N, "1");
+    assert.equal(transactions(f).filter(t => t.input.TransactItems.some(w => w.Update?.Key.SK.S === "PROFILE")).length, 1);
+});
+
+test("check-ins observe the profile day, end date, active state and backend environment", async () => {
+    const f = taskFixture({ environment: "dev" });
+    f.task("read", { dailyTimes: times("09:00", "12:00"), endDate: { S: "2026-12-03" } });
+    f.setNow("2026-12-04T04:59:00Z");
+    const row = await occurrence(f);
+    assert.equal((await f.complete("read", timedInput(row, "09:00"))).status, 200);
+    f.setNow("2026-12-04T05:00:00Z");
+    assert.equal((await f.complete("read", timedInput(row, "12:00"))).error.code, "OCCURRENCE_NOT_TODAY");
+    f.setNow("2026-12-03T17:00:00Z");
+    f.get("TASK#read").active = { BOOL: false };
+    assert.equal((await f.complete("read", timedInput(await occurrence(f), "12:00"))).error.code, "TASK_NOT_DUE");
+    const prod = taskFixture({ environment: "prod" });
+    prod.task("read", { dailyTimes: times("09:00", "12:00") });
+    assert.equal((await prod.complete("read", timedInput(await occurrence(prod), "09:00"))).status, 409);
+    assert.equal((await prod.read({ includeCapabilities: "true" })).capabilities.multipleDailyOccurrences, undefined);
+});
+
+test("daily time writes validate, normalize, clear explicitly and reject legacy edits of timed schedules", () => {
+    const input = { title: "Water", repeatType: "DAILY" };
+    assert.deepEqual(validateTaskCreate({ ...input, dailyTimes: ["18:00", "09:00"] }).dailyTimes, ["09:00", "18:00"]);
+    assert.equal(validateTaskCreate(input).dailyTimes, undefined);
+    for (const dailyTimes of [[], ["09:00"], ["09:00", "09:00"], ["9:00", "24:00"], Array.from({ length: 9 }, (_, i) => `0${i}:00`)]) {
+        assert.throws(() => validateTaskCreate({ ...input, dailyTimes }), { code: "INVALID_DAILY_TIMES" });
+    }
+    assert.throws(() => validateTaskCreate({ ...input, repeatType: "NONE", dailyTimes: ["09:00", "12:00"] }), { code: "INVALID_DAILY_TIMES" });
+    assert.throws(() => validateTaskPatch({ title: "Edited" }, { repeatType: "DAILY", hasDailyTimes: true }), { code: "DAILY_TIMES_REQUIRED" });
+    assert.equal(validateTaskPatch({ dailyTimes: null }, { repeatType: "DAILY", hasDailyTimes: true }).dailyTimes, null);
+});
+
+test("check-ins use the same access and daily economy for Free and Premium", async () => {
+    for (const plan of ["FREE", "PREMIUM"]) {
+        const f = taskFixture({ environment: "dev" });
+        f.put("ENTITLEMENTS", { plan: { S: plan }, subscriptionStatus: { S: plan === "FREE" ? "FREE" : "ACTIVE" } });
+        f.task("read", { dailyTimes: times("09:00", "12:00"), everHadDailyTimes: { BOOL: true }, scheduleSchemaVersion: { N: "3" } });
+        const row = await occurrence(f);
+        const first = await f.complete("read", timedInput(row, "09:00"));
+        assert.equal(first.status, 200);
+        assert.equal((await f.complete("read", timedInput(row, "12:00"))).checkInOnly, true);
+        assert.equal(f.get("PROFILE").tasksCompleted.N, "1");
+    }
+});
+
+test("schedule edits cannot exceed the daily check-in bound or erase prior check-ins", async () => {
+    const f = taskFixture({ environment: "dev" });
+    const clocks = ["08:00", "09:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00"];
+    f.task("read", { dailyTimes: times(...clocks) });
+    const row = await occurrence(f);
+    for (const clock of clocks) assert.equal((await f.complete("read", timedInput(row, clock))).status, 200);
+    f.get("TASK#read").dailyTimes = times("16:00", "17:00");
+    const edited = await occurrence(f);
+    assert.equal(edited.checkIns.length, 10);
+    assert.equal(edited.checkIns.filter(check => check.canComplete).length, 0);
+    assert.equal((await f.complete("read", timedInput(edited, "16:00"))).error.code, "DAILY_CHECK_IN_LIMIT");
+    assert.equal(f.get("PROFILE").tasksCompleted.N, "1");
+});

@@ -44,7 +44,7 @@ export function questsOnDay(legacy: TasksResponse, calendar: TaskCalendarRespons
   if (!calendar) {
     if (day < today) return []; // A legacy summary cannot reconstruct history.
     return sort(legacy.tasks.filter(task => !task.archived && task.active && (day === today
-      ? task.isDueToday || task.completedToday : legacyScheduledOn(task, day))).map(task => ({ task, date: day,
+      ? task.isDueToday || task.completedToday || (!!task.dailyTimes?.length && task.isScheduledToday) : legacyScheduledOn(task, day))).map(task => ({ task, date: day,
       completed: day === today ? task.completedToday || (task.repeatType === "NONE" && task.completed) : false,
       canComplete: day === today && task.isDueToday && !task.completedToday })));
   }

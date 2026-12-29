@@ -69,11 +69,14 @@ async function processDue(indexItem, now) {
             .map(device => [device.pushToken.S, device])).values()];
         for (const event of plan.events) {
             const dailyStats = stats.find(stat => stat.SK.S === `STATS#DAY#${event.date}`);
-            const reason = event.reason ?? (!targets.length ? "NO_ENABLED_DEVICES" : null);
+            const completionKey = event.occurrenceTime ? key(`COMPLETION#${config.taskId.S}#${event.date}`) : null;
+            const marker = completionKey ? await getItem(completionKey) : null;
+            const checkedIn = marker?.checkIns?.M?.[event.occurrenceTime];
+            const reason = event.reason ?? (checkedIn ? "ALREADY_COMPLETED" : !targets.length ? "NO_ENABLED_DEVICES" : null);
             // Reserve BEFORE contacting Expo. An ambiguous network/DB response
             // must never trigger an automatic resend. This is at-most-once,
             // not guaranteed delivery: Expo has no idempotency-key contract.
-            const identity = `${daily ? event.type : config.reminderId?.S}#${event.occurrence}`;
+            const identity = `${daily ? event.type : event.occurrenceTime ? config.taskId.S : config.reminderId?.S}#${event.occurrence}`;
             const id = createHash("sha256").update(identity).digest("hex");
             const message = notificationMessage({ type: event.type, taskTitle: task?.title?.S, deliveryId: id, summaryBody: event.body });
             const item = deliveryRecord({ userPk: pk, deliveryId: id, attemptedAt: now.toISOString(),
@@ -86,8 +89,9 @@ async function processDue(indexItem, now) {
             item.deliveryMode = { S: provider.mode };
             const guards = [unchanged(key("PROFILE"), profile, ["timeZone"]),
                 unchanged({ PK: config.PK, SK: config.SK }, config, ["updatedAt", "GSI1SK", "deliveryClaimKey"])];
-            if (!daily) guards.push(unchanged(key("PREFERENCES"), preferenceItem), unchanged(key(`TASK#${config.taskId.S}`), task));
+            if (!daily) guards.push(unchanged(key("PREFERENCES"), preferenceItem), unchanged(key(`TASK#${config.taskId.S}`), task, event.occurrenceTime ? ["updatedAt", "dailyTimes"] : ["updatedAt"]));
             else guards.push(unchanged(key(`STATS#DAY#${event.date}`), dailyStats, ["tasksCompleted", "goalRewarded"]));
+            if (completionKey) guards.push(unchanged(completionKey, marker, ["checkIns"]));
             try {
                 await client.send(new TransactWriteItemsCommand({ TransactItems: [...guards, { Put: {
                     TableName: TABLE_NAME, Item: item, ConditionExpression: "attribute_not_exists(PK) AND attribute_not_exists(SK)"
@@ -109,8 +113,12 @@ async function processDue(indexItem, now) {
                     || freshPrefs?.updatedAt?.S !== preferenceItem?.updatedAt?.S || freshConfig?.updatedAt?.S !== config.updatedAt?.S
                     || !freshDevice?.enabled?.BOOL || freshDevice.pushToken?.S !== device.pushToken.S
                     || (daily && (freshStats?.tasksCompleted?.N !== dailyStats?.tasksCompleted?.N || freshStats?.goalRewarded?.BOOL !== dailyStats?.goalRewarded?.BOOL))
-                    || (!daily && (!freshConfig?.enabled?.BOOL || !freshTask || freshTask.archived?.BOOL || freshTask.updatedAt?.S !== task?.updatedAt?.S))) {
+                    || (!daily && (!freshConfig?.enabled?.BOOL || !freshTask || freshTask.archived?.BOOL || freshTask.updatedAt?.S !== task?.updatedAt?.S
+                        || (event.occurrenceTime && JSON.stringify(freshTask.dailyTimes) !== JSON.stringify(task?.dailyTimes))))) {
                     results.push({ status: "SKIPPED", errorCode: "STATE_CHANGED" }); continue;
+                }
+                if (completionKey && (await getItem(completionKey))?.checkIns?.M?.[event.occurrenceTime]) {
+                    results.push({ status: "SKIPPED", errorCode: "ALREADY_COMPLETED" }); continue;
                 }
                 const result = await provider.send({ token: device.pushToken.S, title: message.title, body: message.body,
                     data: { type: event.type, taskId: config.taskId?.S ?? null }, sound: preferences.soundEnabled });

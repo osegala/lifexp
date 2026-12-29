@@ -49,14 +49,20 @@ export function scheduleRevision(task, timeZone) {
     return `v1:${createHash("sha256").update(JSON.stringify([
         task.taskId, task.repeatType, [...task.repeatDays].sort(), task.startDate ?? null,
         task.endDate ?? null, task.dueTime ?? null, task.active, task.archived,
-        task.createdAt ?? null, timeZone, task.scheduleSchemaVersion ?? 1
+        task.createdAt ?? null, timeZone, task.scheduleSchemaVersion ?? 1,
+        ...(task.dailyTimes ? [task.dailyTimes] : [])
     ])).digest("hex")}`;
 }
 
 export const occurrenceId = (task, date) => `${task.taskId}#${isRecurring(task) ? date : "ONCE"}`;
 
+const clock = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+
 function supportedSchedule(task) {
-    return (task.scheduleSchemaVersion ?? 1) === 1
+    return ((task.scheduleSchemaVersion ?? 1) === 1 || (task.scheduleSchemaVersion === 3 && task.everHadDailyTimes === true))
+        && (task.dailyTimes === undefined || (isRecurring(task) && task.dailyTimes.length >= 2
+            && task.dailyTimes.length <= 8 && new Set(task.dailyTimes).size === task.dailyTimes.length
+            && task.dailyTimes.every(time => typeof time === "string" && clock.test(time))))
         && ["NONE", "DAILY", "WEEKLY", "MONTHLY"].includes(task.repeatType)
         && (task.startDate == null || calendarDate(task.startDate))
         && (task.endDate == null || (isRecurring(task) && calendarDate(task.endDate)
@@ -71,7 +77,9 @@ export function completionPrecondition(body) {
         throw new ApiError(400, "VALIDATION_ERROR", "Completion body must be a JSON object.");
     }
     if (!Object.keys(body).length) return null;
-    if (Object.keys(body).length !== 2 || !Object.hasOwn(body, "occurrenceDate")
+    const timed = Object.hasOwn(body, "occurrenceTime");
+    if ((timed && (typeof body.occurrenceTime !== "string" || !clock.test(body.occurrenceTime)))
+        || Object.keys(body).length !== (timed ? 3 : 2) || !Object.hasOwn(body, "occurrenceDate")
         || !Object.hasOwn(body, "scheduleRevision")
         || (body.occurrenceDate !== null && !calendarDate(body.occurrenceDate))
         || typeof body.scheduleRevision !== "string" || !/^v1:[a-f0-9]{64}$/.test(body.scheduleRevision)) {
@@ -83,6 +91,9 @@ export function completionPrecondition(body) {
 export function requireOccurrence(task, today, timeZone, expected) {
     // Never let an older empty-body client bypass a future unsupported schema.
     if (!supportedSchedule(task)) throw new ApiError(409, "UNSUPPORTED_TASK_SCHEDULE", "This task's schedule is unavailable.");
+    if (task.dailyTimes ? !task.dailyTimes.includes(expected?.occurrenceTime) : expected?.occurrenceTime != null) {
+        throw new ApiError(409, "TASK_OCCURRENCE_CHANGED", "Reload the scheduled times before completing this task.");
+    }
     if (!expected) return;
     if (expected.scheduleRevision !== scheduleRevision(task, timeZone)) {
         throw new ApiError(409, "TASK_SCHEDULE_CHANGED", "Reload this task's occurrences before completing it.");
@@ -113,7 +124,16 @@ export function projectOccurrences(task, range, today, timeZone, markers = []) {
                     : date !== null && date > today ? "FUTURE_OCCURRENCE"
                         : recurring && date < today ? "OCCURRENCE_NOT_TODAY"
                             : !scheduled ? "TASK_NOT_DUE" : null;
+        const checks = marker?.checkIns?.M ?? {};
+        const checkIns = supported && (task.dailyTimes || Object.keys(checks).length)
+            ? [...new Set([...(scheduled ? task.dailyTimes ?? [] : []), ...Object.keys(checks)])].sort().map(time => ({
+                occurrenceId: occurrenceId(task, date) + "#" + time,
+                time, scheduled: scheduled && task.dailyTimes?.includes(time) === true, completedAt: checks[time]?.S ?? null,
+                canComplete: date === today && scheduled && task.active && !task.archived
+                    && task.dailyTimes?.includes(time) === true && !checks[time] && Object.keys(checks).length < 8
+            })) : undefined;
         return {
+            ...(checkIns ? { checkIns } : {}),
             occurrenceId: occurrenceId(task, date), taskId: task.taskId, occurrenceDate: date,
             timeZone, scheduleRevision: revision, scheduled, completed,
             completionSource: marker ? "LEDGER" : last ? "LAST_COMPLETED_DATE"
@@ -121,7 +141,7 @@ export function projectOccurrences(task, range, today, timeZone, markers = []) {
             completedAt: marker?.completedAt?.S ?? (last ? task.lastCompletedAt ?? null : (legacyToday || !recurring && completed) ? task.completedAt ?? null : null),
             completedLocalDate: marker ? date : last ? date : !recurring ? task.completedLocalDate ?? null : null,
             completedTimeZone: marker?.timeZone?.S ?? (!recurring ? task.completedTimeZone ?? null : null),
-            canComplete: reason === null, reason
+            canComplete: reason === null && !task.dailyTimes, reason: reason ?? (task.dailyTimes ? "USE_CHECK_INS" : null)
         };
     };
     if (!supported) return [{ ...row(null, false), completed: null, completionSource: "UNKNOWN" }];

@@ -20,7 +20,7 @@ import { completeOccurrence } from "../../src/tasks/occurrences";
 import { monthWindow } from "../../src/tasks/calendar";
 import { useTaskCalendar } from "../../src/tasks/useTaskCalendar";
 import type { WorldResponse } from "../../src/types/progression";
-import type { TaskInput, TaskView } from "../../src/tasks/scheduling";
+import { multipleDailyOccurrencesEnabled, type TaskInput, type TaskView } from "../../src/tasks/scheduling";
 import { playerCache } from "../../src/cache/playerData";
 import { SupersededCacheRead } from "../../src/cache/PlayerCache";
 
@@ -87,13 +87,13 @@ export default function TasksScreen() {
     return () => { setCalendarFocused(false); setCapabilities(undefined); clearInterval(timer); subscription.remove(); loadVersion.current++; };
   }, [loadTasks]));
 
-  async function createTask(input: TaskInput, savedTaskId?: string) {
+  async function createTask(input: TaskInput, savedTaskId?: string, clientRequestId?: string) {
     try {
       if (userId == null) return;
       setBusy("create");
       playerCache.invalidate(userId, ["tasks", "goals"]);
       const current = playerCache.accountCurrent(userId);
-      const taskId = await saveTask(input, savedTaskId, undefined, capabilities);
+      const taskId = await saveTask(input, savedTaskId, clientRequestId, capabilities);
       if (!current()) return;
       playerCache.invalidate(userId, ["tasks", "goals"]);
       calendar.invalidate();
@@ -122,8 +122,9 @@ export default function TasksScreen() {
   }
 
   async function completeTask(task: Task, occurrence?: TaskOccurrence) {
-    const requestId = JSON.stringify([task.taskId, task.repeatType === "NONE" ? "once" : data?.time.date]);
+    const requestId = occurrence?.occurrenceTime ? occurrence.occurrenceId : JSON.stringify([task.taskId, task.repeatType === "NONE" ? "once" : data?.time.date]);
     if (completing.current || busy !== null || (occurrence ? !occurrence.canComplete || occurrence.completed !== false : !task.isDueToday)
+      || (occurrence?.occurrenceTime && !multipleDailyOccurrencesEnabled(capabilities))
       || userId == null || confirmedCompletions.current.has(requestId)) return;
     completing.current = true;
     const trace = startCompletionTrace();
@@ -142,13 +143,19 @@ export default function TasksScreen() {
       trace?.("response");
       if (!currentAccount()) return;
       confirmedCompletions.current.add(requestId);
-      confirmedCompletions.current.add(completionEvent(response.data).id);
+      if ("checkInOnly" in response.data) {
+        calendar.invalidate();
+        await calendar.refresh(true);
+        return;
+      }
+      const result = response.data;
+      confirmedCompletions.current.add(completionEvent(result).id);
       playerCache.invalidate(userId);
       calendar.invalidate();
       loadVersion.current++; // A pre-completion background read must not undo this confirmed result.
       const cached = playerCache.peek(userId, "tasks");
       if (cached) {
-        const tasks = cached.tasks.map(item => item.taskId === task.taskId ? { ...item, ...response.data.task } : item);
+        const tasks = cached.tasks.map(item => item.taskId === task.taskId ? { ...item, ...result.task } : item);
         const confirmed = { ...cached, tasks, summary: { ...cached.summary,
           dueToday: tasks.filter(item => !item.archived && item.isDueToday).length,
           completedToday: tasks.filter(item => !item.archived && item.completedToday).length } };
@@ -156,18 +163,18 @@ export default function TasksScreen() {
         setData(confirmed);
       }
       const profile = playerCache.peek(userId, "profile");
-      if (profile) playerCache.set(userId, "profile", { ...profile, xp: response.data.player.xp, coins: response.data.player.coins,
-        level: response.data.progression.level, xpIntoLevel: response.data.progression.xpIntoLevel,
-        xpForNextLevel: response.data.progression.xpForNextLevel, xpToNextLevel: response.data.progression.xpToNextLevel });
+      if (profile) playerCache.set(userId, "profile", { ...profile, xp: result.player.xp, coins: result.player.coins,
+        level: result.progression.level, xpIntoLevel: result.progression.xpIntoLevel,
+        xpForNextLevel: result.progression.xpForNextLevel, xpToNextLevel: result.progression.xpToNextLevel });
       trace?.("state");
-      celebrate(response.data, user, trace);
+      celebrate(result, user, trace);
       triggerDashboardRefresh();
       // Presentation and reconciliation never hold the mutation lock. A newer
       // mutation/account supersedes this optional building read and stale GETs.
       const worldCurrent = playerCache.checkpoint(userId, "world");
       void Promise.allSettled([loadTasks(), calendar.refresh(true), refreshUser(), api.get<WorldResponse>(apiRoutes.world, { timeout: 3000 })
         .then(({ data: world }) => {
-          if (currentAccount() && worldCurrent()) enqueueBuildings({ id: completionEvent(response.data).id,
+          if (currentAccount() && worldCurrent()) enqueueBuildings({ id: completionEvent(result).id,
             upgrades: buildingUpgrades(previousWorld, world) });
         })]);
     } catch (error) {
@@ -177,7 +184,7 @@ export default function TasksScreen() {
       const failure = apiError(error, "Could not complete the task.");
       setCompletionError(failure.message);
       showGameNotice("Tasks", failure.message, "error");
-      if (["TASK_ALREADY_COMPLETED", "TASK_SCHEDULE_CHANGED", "TASK_OCCURRENCE_CHANGED", "OCCURRENCE_NOT_TODAY"].includes(failure.code ?? "")) {
+      if (occurrence?.occurrenceTime || ["TASK_ALREADY_COMPLETED", "TASK_SCHEDULE_CHANGED", "TASK_OCCURRENCE_CHANGED", "OCCURRENCE_NOT_TODAY"].includes(failure.code ?? "")) {
         calendar.invalidate(); void calendar.refresh(true); void loadTasks();
       }
     } finally {

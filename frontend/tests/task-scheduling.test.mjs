@@ -53,16 +53,16 @@ const task = (id, extra = {}) => ({ taskId: id, title: id, description: null, re
   active: true, archived: false, completed: false, isScheduledToday: true, isDueToday: true, completedToday: false,
   xpReward: 35, coinReward: 4, currentStreak: 0, bestStreak: 0, ...extra });
 
-function editor({ initial, save = async () => {}, tone = "parchment", endDates = true, modal = false,
+function editor({ initial, save = async () => {}, tone = "parchment", endDates = true, dailyChecks = false, modal = false,
   reminder = { choice: "NONE", clock: "", save: async () => {}, reset() {} } } = {}) {
-  const h = hooks(), submissions = [], ids = []; let closes = 0;
+  const h = hooks(), submissions = [], ids = [], requestIds = []; let closes = 0;
   const presentation = { visible: true, onClose() { closes++; presentation.visible = false; } };
   const Editor = load("../src/components/TaskEditor.tsx", { react: h.react, "react-native": native, "../api/client": { apiError },
     "../notifications/model": reminders, "../notifications/useTaskReminder": { useTaskReminder: () => reminder },
     "../theme/theme": theme, "../tasks/scheduling": scheduling, "./LifeInput": "Input", "./ui/Primitives": { UiPressable: "Pressable" } });
-  const render = () => h.render(() => Editor({ task: initial, time, capabilities: { recurringEndDates: endDates }, tone, disabled: false, creationModal: modal ? presentation : undefined, onSave: async (value, id) => { submissions.push(value); ids.push(id); return await save(value, id); } }));
+  const render = () => h.render(() => Editor({ task: initial, time, capabilities: { recurringEndDates: endDates, multipleDailyOccurrences: dailyChecks }, tone, disabled: false, creationModal: modal ? presentation : undefined, onSave: async (value, id, requestId) => { submissions.push(value); ids.push(id); requestIds.push(requestId); return await save(value, id); } }));
   if (!initial) button(render(), "Schedule options").props.onPress();
-  return { render, submissions, ids, presentation, closes: () => closes, press: label => button(render(), label).props.onPress(),
+  return { render, submissions, ids, requestIds, presentation, closes: () => closes, press: label => button(render(), label).props.onPress(),
     input: (label, value) => field(render(), label).props.onChangeText(value) };
 }
 
@@ -597,4 +597,32 @@ test("retry after a failed reminder clears a previously saved bound without crea
   assert.deepEqual(ui.ids, [undefined, "confirmed"]);
   assert.equal(ui.submissions[1].endDate, null);
   assert.equal(ui.submissions[1].startDate, time.date);
+});
+
+test("timed task drafts retry the same create key after a lost response", async () => {
+  const ui = editor({ modal: true, dailyChecks: true, save: async () => {
+    if (ui.submissions.length === 1) throw new Error("offline");
+    return "one-quest";
+  } });
+  ui.input("Task title", "Water");
+  ui.press("Repeat: Daily");
+  ui.press("Add check-in time");
+  ui.input("Check-in time 1", "18:00");
+  ui.input("Check-in time 2", "09:00");
+  ui.press("Add task"); await tick();
+  assert.equal(ui.closes(), 0);
+  assert.equal(field(ui.render(), "Check-in time 1").props.value, "18:00");
+  ui.press("Add task"); await tick();
+  assert.deepEqual(ui.submissions.map(value => value.dailyTimes), [["09:00", "18:00"], ["09:00", "18:00"]]);
+  assert.deepEqual(ui.submissions[0], ui.submissions[1]);
+  assert.match(ui.requestIds[0], /^[a-zA-Z0-9_-]{16,80}$/);
+  assert.equal(ui.requestIds[0], ui.requestIds[1]);
+  assert.equal(ui.closes(), 1);
+});
+
+test("check-in progress excludes retired times while retaining their saved state", () => {
+  const time = { completedAt: "2026-10-05T13:00:00Z" };
+  assert.deepEqual(scheduling.checkInProgress([{ ...time, scheduled: false }, { ...time, scheduled: true },
+    { completedAt: null, scheduled: true }]), { completed: 1, total: 2, allDone: false });
+  assert.equal(scheduling.multipleDailyOccurrencesEnabled({}), false);
 });

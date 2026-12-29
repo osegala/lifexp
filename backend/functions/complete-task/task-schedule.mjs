@@ -56,6 +56,7 @@ export function scheduleFromItem(item) {
         startDate: item.startDate?.S ?? null,
         endDate: item.endDate?.S ?? null,
         dueTime: item.dueTime?.S ?? null,
+        ...(Object.hasOwn(item, "dailyTimes") ? { dailyTimes: item.dailyTimes?.L?.map(time => time.S) ?? [] } : {}),
         active: item.active?.BOOL !== false,
         archived: item.archived?.BOOL === true,
         completed: item.completed?.BOOL === true,

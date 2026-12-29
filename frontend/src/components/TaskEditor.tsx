@@ -4,14 +4,14 @@ import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from "react-nat
 import { apiError } from "../api/client";
 import { colors, radius, spacing, uiTheme as ui } from "../theme/theme";
 import type { Task, TaskSize, TasksResponse } from "../types";
-import { DAY_NAMES, TASK_SIZE_OPTIONS, WEEKDAYS, recurringEndDatesEnabled, type TaskInput } from "../tasks/scheduling";
+import { DAY_NAMES, TASK_SIZE_OPTIONS, WEEKDAYS, multipleDailyOccurrencesEnabled, recurringEndDatesEnabled, type TaskInput } from "../tasks/scheduling";
 import ButtonSurface, { buttonHitArea } from "./ui/ButtonSurface";
 import LifeInput from "./LifeInput";
 import ScheduleInput from "./ScheduleInput";
 import { formatDate, formatTime } from "../utils/dateFormat";
 import { UiPressable } from "./ui/Primitives";
 import { useTaskReminder } from "../notifications/useTaskReminder";
-import { REMINDER_OPTIONS, reminderTiming } from "../notifications/model";
+import { REMINDER_OPTIONS, reminderTiming, validClock } from "../notifications/model";
 import TaskCreateModal, { type TaskCreationPresentation } from "./TaskCreateModal";
 
 type RepeatChoice = Task["repeatType"] | "CUSTOM";
@@ -27,7 +27,7 @@ export default function TaskEditor({ task, time, capabilities, disabled, onSave,
   time?: TasksResponse["time"];
   capabilities?: TasksResponse["capabilities"];
   disabled: boolean;
-  onSave: (input: TaskInput, savedTaskId?: string) => Promise<string | void>;
+  onSave: (input: TaskInput, savedTaskId?: string, clientRequestId?: string) => Promise<string | void>;
   onCancel?: () => void;
   onReminderNotice?: (message: string) => void;
   suggestions?: readonly string[];
@@ -47,20 +47,25 @@ export default function TaskEditor({ task, time, capabilities, disabled, onSave,
   const [startDate, setStartDate] = useState(task?.startDate ?? "");
   const [endDate, setEndDate] = useState(task?.endDate ?? "");
   const [dueTime, setDueTime] = useState(task?.dueTime ?? "");
+  const [dailyTimes, setDailyTimes] = useState<string[]>(task?.dailyTimes ?? []);
+  const savedDailyTimes = useRef(task?.dailyTimes);
+  const canSetDailyTimes = multipleDailyOccurrencesEnabled(capabilities);
+  const timed = canSetDailyTimes && repeat !== "NONE" && dailyTimes.length > 0;
   const [scheduleOpen, setScheduleOpen] = useState(!!task);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const savedTaskId = useRef<string | undefined>(task?.taskId);
+  const createAttempt = useRef<{ id: string; startDate: string | null } | null>(null);
   const savedEndDate = useRef(task?.endDate);
   const reminder = useTaskReminder(task?.taskId);
   const canSetEnd = recurringEndDatesEnabled(capabilities);
-  const readOnlySchedule = !canSetEnd && !!(savedEndDate.current || endDate);
+  const readOnlySchedule = (!canSetEnd && !!(savedEndDate.current || endDate)) || (!canSetDailyTimes && !!savedDailyTimes.current);
   const locked = disabled || saving || readOnlySchedule;
 
   function selectRepeat(value: RepeatChoice) {
     setRepeat(value);
-    if (value === "NONE") setEndDate("");
+    if (value === "NONE") { setEndDate(""); setDailyTimes([]); }
     if (value === "WEEKLY") setDays([days[0] ?? time?.weekday ?? "MON"]);
     else if (value !== "CUSTOM") setDays([]);
     if (value === "MONTHLY" && !startDate) setStartDate(time?.date ?? "");
@@ -70,7 +75,12 @@ export default function TaskEditor({ task, time, capabilities, disabled, onSave,
     if (locked || savingRef.current) return;
     Keyboard.dismiss();
     const date = startDate.trim();
-    const clock = dueTime.trim();
+    const times = timed ? dailyTimes.map(value => value.trim()).sort() : [];
+    if (timed && (times.length < 2 || new Set(times).size !== times.length || times.some(time => !validClock(time)))) {
+      return setError("Enter at least two distinct check-in times.");
+    }
+    if (timed && reminder.choice === "CUSTOM") return setError("Choose a reminder offset or No reminder for daily check-ins.");
+    const clock = timed ? times[0] : dueTime.trim();
     const end = !canSetEnd || repeat === "NONE" ? "" : endDate.trim();
     if (!title.trim()) return setError("Enter a task title.");
     if ((repeat === "WEEKLY" || repeat === "CUSTOM") && !days.length) return setError("Choose at least one weekday.");
@@ -98,17 +108,25 @@ export default function TaskEditor({ task, time, capabilities, disabled, onSave,
     let taskSaved = false;
     let creationConfirmed = false;
     try {
-      const id = await onSave({ title: title.trim(), description: description.trim() || null, taskSize,
+      if (timed && !task && !savedTaskId.current && !createAttempt.current) {
+        createAttempt.current = { id: "timed-" + Date.now() + "-" + Math.random().toString(36).slice(2), startDate: date || time?.date || null };
+      }
+      const input: TaskInput = { title: title.trim(), description: description.trim() || null, taskSize,
         repeatType: repeat === "CUSTOM" ? "WEEKLY" : repeat,
         repeatDays: repeat === "WEEKLY" || repeat === "CUSTOM" ? WEEKDAYS.filter(day => days.includes(day)) : [],
-        // Pin the default for a bounded create so a lost-response retry across midnight is identical.
-        startDate: date || (!task && end ? time?.date : null),
+        // Pin the default local day for timed creates so a lost-response retry is identical.
+        startDate: date || createAttempt.current?.startDate || (!task && end ? time?.date : null),
         ...(canSetEnd && (end || savedEndDate.current) ? { endDate: end || null } : {}),
-        dueTime: clock || null }, savedTaskId.current);
+        dueTime: timed ? null : clock || null,
+        ...(canSetDailyTimes && (timed || savedDailyTimes.current) ? { dailyTimes: timed ? times : null } : {})
+      };
+      const id = await onSave(input, savedTaskId.current, createAttempt.current?.id);
       if (creationModal && !id) throw new Error("Could not confirm the saved quest. Your draft is still here.");
       savedTaskId.current = id || savedTaskId.current;
-      if (!task && end && !date) setStartDate(time?.date ?? "");
+      createAttempt.current = null;
+      if (!task && (end || timed) && !date) setStartDate(input.startDate ?? "");
       savedEndDate.current = end || null;
+      savedDailyTimes.current = timed ? times : undefined;
       taskSaved = true;
       if (savedTaskId.current) {
         const message = await reminder.save(savedTaskId.current, clock);
@@ -118,8 +136,8 @@ export default function TaskEditor({ task, time, capabilities, disabled, onSave,
       if (task) onCancel?.();
       if (!task) {
         setTitle(""); setDescription(""); setTaskSize("NORMAL"); setRepeat("NONE");
-        setDays([]); setStartDate(""); setEndDate(""); setDueTime(""); setScheduleOpen(false);
-        savedTaskId.current = undefined; reminder.reset();
+        setDays([]); setStartDate(""); setEndDate(""); setDueTime(""); setDailyTimes([]); savedDailyTimes.current = undefined; setScheduleOpen(false);
+        savedTaskId.current = undefined; createAttempt.current = null; reminder.reset();
         creationConfirmed = true;
       }
     } catch (failure) {
@@ -158,7 +176,7 @@ export default function TaskEditor({ task, time, capabilities, disabled, onSave,
     </Action>
     {scheduleOpen && <>
     <Text style={styles.label}>Repeat</Text>
-    <View style={styles.options}>{REPEAT_OPTIONS.map(option => <Action key={option.value} {...selectionFeedback} accessibilityRole="button"
+    <View style={styles.options}>{REPEAT_OPTIONS.filter(option => option.value !== "NONE" || !(task?.everHadDailyTimes || savedDailyTimes.current)).map(option => <Action key={option.value} {...selectionFeedback} accessibilityRole="button"
       accessibilityLabel={`Repeat: ${option.label}`} accessibilityState={{ selected: repeat === option.value, disabled: locked }} disabled={locked}
       aria-pressed={tone === "parchment" ? repeat === option.value : undefined}
       onPress={() => selectRepeat(option.value)} style={[styles.chip, repeat === option.value && styles.selected]}>
@@ -195,12 +213,28 @@ export default function TaskEditor({ task, time, capabilities, disabled, onSave,
         value={endDate} onChangeText={() => {}} placeholder="Not available yet" editable={false} />
       <Text style={styles.hint}>This app and server must both support repeat end dates before you can save them.</Text>
     </>}
-    <Text style={styles.label}>Due time (optional)</Text>
+    {canSetDailyTimes && repeat !== "NONE" && <>
+      <Text style={styles.label} accessibilityRole="header">Repeat throughout the day</Text>
+      <Text style={styles.hint}>Add 2 to 8 check-ins. The first completed check-in earns the task’s daily reward.</Text>
+      {dailyTimes.map((value, index) => <View key={index} style={styles.options}>
+        <ScheduleInput kind="time" {...inputAppearance} accessibilityLabel={`Check-in time ${index + 1}`} value={value} editable={!locked}
+          onChangeText={time => setDailyTimes(times => times.map((old, i) => i === index ? time : old))} placeholder="9:00 AM" />
+        <Action accessibilityRole="button" accessibilityLabel={`Remove check-in time ${index + 1}`} disabled={locked}
+          onPress={() => setDailyTimes(times => times.filter((_, i) => i !== index))} style={styles.chip}>
+          <Text style={styles.chipText}>Remove</Text>
+        </Action>
+      </View>)}
+      <Action accessibilityRole="button" disabled={locked || dailyTimes.length >= 8} onPress={() => {
+        if (!dailyTimes.length && reminder.choice === "CUSTOM") reminder.setChoice("NONE");
+        setDailyTimes(times => times.length ? [...times, ""] : [dueTime, ""]);
+      }} style={styles.chip}><Text style={styles.chipText}>Add check-in time</Text></Action>
+    </>}
+    {!timed && <><Text style={styles.label}>Due time (optional)</Text>
     <ScheduleInput kind="time" {...inputAppearance} accessibilityLabel="Due time, optional" placeholder="9:00 AM" value={dueTime} onChangeText={setDueTime}
-      autoCapitalize="none" autoCorrect={false} editable={!locked} />
+      autoCapitalize="none" autoCorrect={false} editable={!locked} /></>}
     <Text style={styles.hint}>Times use {time?.timeZone ?? "your profile timezone"}. Complete anytime on a scheduled day.</Text>
     <Text style={styles.label}>Reminder</Text>
-    <View style={styles.options}>{REMINDER_OPTIONS.map(option => <Action key={option.value} {...selectionFeedback} accessibilityRole="button"
+    <View style={styles.options}>{REMINDER_OPTIONS.filter(option => !timed || option.value !== "CUSTOM").map(option => <Action key={option.value} {...selectionFeedback} accessibilityRole="button"
       accessibilityLabel={`Reminder: ${option.label}`} accessibilityState={{ selected: reminder.choice === option.value, disabled: locked || reminder.loading || !!reminder.error }}
       aria-pressed={tone === "parchment" ? reminder.choice === option.value : undefined}
       disabled={locked || reminder.loading || !!reminder.error} onPress={() => reminder.setChoice(option.value)} style={[styles.chip, reminder.choice === option.value && styles.selected]}>
@@ -208,7 +242,7 @@ export default function TaskEditor({ task, time, capabilities, disabled, onSave,
     </Action>)}</View>
     {reminder.choice === "CUSTOM" && <><Text style={styles.label}>Reminder time</Text>
       <ScheduleInput kind="time" {...inputAppearance} accessibilityLabel="Reminder time" value={reminder.clock} onChangeText={reminder.setClock} placeholder="8:45 AM" editable={!locked} /></>}
-    <Text style={styles.hint}>Offsets follow the due time and repeat schedule. Without a due time, choose an explicit time. Quiet hours suppress reminders; they are not delayed. Notifications also require enabled preferences and device permission.</Text>
+    <Text style={styles.hint}>{timed ? "One reminder per scheduled check-in. " : "Offsets follow the due time and repeat schedule. Without a due time, choose an explicit time. "}Quiet hours suppress reminders; they are not delayed. Notifications also require enabled preferences and device permission.</Text>
     </>}
     {reminder.loading && <Text style={styles.hint}>Loading saved reminder…</Text>}
     {!!reminder.error && <><GameNotice title="Reminder unavailable" message={reminder.error} variant="error" />

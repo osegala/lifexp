@@ -49,6 +49,8 @@ function taskResponse(item) {
         startDate: item.startDate?.S ?? null,
         endDate: item.endDate?.S ?? null,
         dueTime: item.dueTime?.S ?? null,
+        ...(item.everHadDailyTimes?.BOOL ? { everHadDailyTimes: true } : {}),
+        ...(item.dailyTimes?.L ? { dailyTimes: item.dailyTimes.L.map(time => time.S) } : {}),
         active: item.active?.BOOL !== false,
         completed: item.completed?.BOOL === true,
         completedAt: item.completedAt?.S ?? null,
@@ -89,6 +91,10 @@ export const handler = async (event) => {
         return handleApiError(error, "Update task JSON parsing failed");
     }
 
+    if (Object.hasOwn(body ?? {}, "dailyTimes") && process.env.ENVIRONMENT_NAME !== "dev") {
+        return conflict("DAILY_TIMES_UNAVAILABLE", "Multiple daily times are unavailable on this server.");
+    }
+
     const key = {
         PK: { S: `USER#${userId}` },
         SK: { S: `TASK#${taskId}` }
@@ -113,6 +119,7 @@ export const handler = async (event) => {
         try {
             const created = Date.parse(existing.createdAt?.S);
             patch = validateTaskPatch(body, {
+                hasDailyTimes: Object.hasOwn(existing, "dailyTimes"),
                 repeatType: existing.repeatType?.S ?? "NONE",
                 repeatDays: storedRepeatDays(existing),
                 startDate: existing.startDate?.S ?? null,
@@ -125,13 +132,29 @@ export const handler = async (event) => {
             return handleApiError(error, "Update task validation failed");
         }
 
+        if (existing.scheduleSchemaVersion && !(existing.scheduleSchemaVersion.N === "1" || (existing.scheduleSchemaVersion.N === "3" && existing.everHadDailyTimes?.BOOL))) {
+            return conflict("UNSUPPORTED_TASK_SCHEDULE", "This task's schedule is unavailable.");
+        }
+        if ((existing.everHadDailyTimes?.BOOL || existing.dailyTimes) && patch.repeatType === "NONE") {
+            return conflict("TASK_REPEAT_REQUIRED", "A task with daily check-ins must remain recurring.");
+        }
         const names = { "#updatedAt": "updatedAt", "#archived": "archived" };
         const values = { ":updatedAt": { S: new Date().toISOString() }, ":false": { BOOL: false } };
         const setExpressions = ["#updatedAt = :updatedAt"];
         const removeExpressions = [];
-        const versionCondition = existing.updatedAt?.S
+        let versionCondition = existing.updatedAt?.S
             ? "#updatedAt = :expectedUpdatedAt" : "attribute_not_exists(#updatedAt)";
         if (existing.updatedAt?.S) values[":expectedUpdatedAt"] = existing.updatedAt;
+
+        // Guard the feature marker even if two edits share an updatedAt timestamp.
+        names["#priorDailyTimes"] = "dailyTimes";
+        versionCondition += existing.dailyTimes ? " AND #priorDailyTimes = :priorDailyTimes" : " AND attribute_not_exists(#priorDailyTimes)";
+        if (existing.dailyTimes) values[":priorDailyTimes"] = existing.dailyTimes;
+
+        names["#priorTimedHistory"] = "everHadDailyTimes";
+        versionCondition += existing.everHadDailyTimes
+            ? " AND #priorTimedHistory = :priorTimedHistory" : " AND attribute_not_exists(#priorTimedHistory)";
+        if (existing.everHadDailyTimes) values[":priorTimedHistory"] = existing.everHadDailyTimes;
 
         for (const field of ["startDate", "endDate", "dueTime"]) {
             if (!(field in patch)) continue;
@@ -140,6 +163,23 @@ export const handler = async (event) => {
             else {
                 values[`:${field}`] = { S: patch[field] };
                 setExpressions.push(`#${field} = :${field}`);
+            }
+        }
+
+        if ("dailyTimes" in patch) {
+            names["#dailyTimes"] = "dailyTimes";
+            if (patch.dailyTimes === null) removeExpressions.push("#dailyTimes");
+            else {
+                values[":dailyTimes"] = { L: patch.dailyTimes.map(S => ({ S })) };
+                names["#timedScheduleVersion"] = "scheduleSchemaVersion";
+                values[":timedScheduleVersion"] = { N: "3" };
+                setExpressions.push("#timedScheduleVersion = :timedScheduleVersion");
+                if (!existing.everHadDailyTimes?.BOOL) {
+                    names["#everHadDailyTimes"] = "everHadDailyTimes";
+                    values[":everHadDailyTimes"] = { BOOL: true };
+                    setExpressions.push("#everHadDailyTimes = :everHadDailyTimes");
+                }
+                setExpressions.push("#dailyTimes = :dailyTimes");
             }
         }
 
@@ -219,7 +259,7 @@ export const handler = async (event) => {
             ConditionExpression: `attribute_exists(PK) AND attribute_exists(SK) AND (attribute_not_exists(#archived) OR #archived = :false) AND ${versionCondition}`,
             ReturnValues: "ALL_NEW"
         };
-        const affectsReminders = ["repeatType", "repeatDays", "startDate", "endDate", "dueTime", "active"].some(field => field in patch);
+        const affectsReminders = ["repeatType", "repeatDays", "startDate", "endDate", "dueTime", "dailyTimes", "active"].some(field => field in patch);
         const wakeups = affectsReminders ? await notificationWakeups(client, QueryCommand, TABLE_NAME, key.PK.S, values[":updatedAt"].S, taskId) : [];
         let result;
         if (wakeups.length) {

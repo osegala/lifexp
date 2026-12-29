@@ -29,6 +29,8 @@ export type Task = {
   startDate?: string | null;
   endDate?: string | null;
   dueTime?: string | null;
+  dailyTimes?: string[] | null;
+  everHadDailyTimes?: boolean;
   nextScheduledDate?: string | null;
   lastCompletedDate?: string | null;
   // Present only on occurrence-aware reads; legacy cached task projections remain valid.
@@ -49,7 +51,7 @@ export type Task = {
 };
 
 export type TasksResponse = {
-  capabilities?: { recurringEndDates?: boolean };
+  capabilities?: { recurringEndDates?: boolean; multipleDailyOccurrences?: boolean };
   time: { timeZone: string; date: string; weekday: string };
   summary: {
     total: number;
@@ -61,7 +63,11 @@ export type TasksResponse = {
   tasks: Task[];
 };
 
+export type TaskCheckIn = { occurrenceId: string; time: string; scheduled: boolean; completedAt: string | null; canComplete: boolean };
+
 export type TaskOccurrence = {
+  checkIns?: TaskCheckIn[];
+  occurrenceTime?: string;
   occurrenceId: string;
   taskId: string;
   occurrenceDate: string | null; // null is an undated one-off, not today's recurring date.

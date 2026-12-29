@@ -82,6 +82,8 @@ function taskResponse(item, today, timeZone) {
         startDate: item.startDate?.S ?? null,
         endDate: item.endDate?.S ?? null,
         dueTime: item.dueTime?.S ?? null,
+        ...(item.everHadDailyTimes?.BOOL ? { everHadDailyTimes: true } : {}),
+        ...(Object.hasOwn(item, "dailyTimes") ? { dailyTimes: scheduleFromItem(item).dailyTimes } : {}),
         nextScheduledDate: nextScheduledDate(scheduleFromItem(item), today, completedToday),
         active: item.active?.BOOL !== false,
         archived,
@@ -90,7 +92,7 @@ function taskResponse(item, today, timeZone) {
         completedAt: item.completedAt?.S ?? null,
         isScheduledToday: scheduled,
         completedToday,
-        isDueToday: scheduled && !completedToday,
+        isDueToday: !Object.hasOwn(item, "dailyTimes") && scheduled && !completedToday,
         currentStreak: effectiveCurrentStreak(item, today),
         bestStreak: Number(item.bestStreak?.N ?? 0),
         xpReward: reward.xp,
@@ -211,7 +213,7 @@ export const handler = async (event) => {
             .sort((left, right) => (right.createdAt ?? "").localeCompare(left.createdAt ?? ""));
         const result = listResponse(allTasks, includeArchived, today, timeZone);
         if (event.queryStringParameters?.includeCapabilities === "true") {
-            result.capabilities = { recurringEndDates: true };
+            result.capabilities = { recurringEndDates: true, ...(process.env.ENVIRONMENT_NAME === "dev" ? { multipleDailyOccurrences: true } : {}) };
         }
         return response(200, result);
     } catch (error) {
